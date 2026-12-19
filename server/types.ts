@@ -1,0 +1,137 @@
+export type SeverityLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+
+export interface PersistenceStatus {
+  persisted: boolean;
+  target: 'supabase';
+  error?: string;
+  errorCode?: string;
+  hint?: string;
+  recordsWritten?: number;
+}
+
+export interface NormalizedSuricataEvent {
+  id: string;
+  dedupeKey: string;
+  eventTimestamp: string;
+  eventType: string;
+  flowId?: string;
+  srcIp: string;
+  srcPort?: number;
+  destIp: string;
+  destPort?: number;
+  proto: string;
+  appProto?: string;
+  severity: SeverityLevel;
+  signature?: string;
+  signatureId?: number;
+  category?: string;
+  action?: string;
+  asset: string;
+  originType: 'suricata_eve' | 'simulated';
+  rawEve: Record<string, unknown>;
+}
+
+export interface CorrelatableEvent {
+  id: string;
+  severity: SeverityLevel;
+  event: string;
+  ip: string;
+  destIp?: string;
+  asset: string;
+  timestamp: string;
+  observedAtIso: string;
+  status: 'UNREVIEWED' | 'CONFIRMED' | 'MITIGATED' | 'DISMISSED';
+  confidence: number | null;
+  payloadSnippet: string;
+  geoOrigin: string;
+  cveId?: string;
+  attackVector?: string;
+  sourceType: 'suricata_eve' | 'simulated' | 'manual';
+  srcPort?: number;
+  destPort?: number;
+  proto?: string;
+  category?: string;
+  flowId?: string;
+}
+
+export type GraphNodeType = 'ip' | 'asset' | 'event' | 'alert' | 'incident';
+
+export interface AttackGraphNodeData {
+  id: string;
+  nodeType: GraphNodeType;
+  label: string;
+  subtitle?: string;
+  severity?: SeverityLevel;
+  mitreTechniqueId?: string;
+  mitreTactic?: string;
+  stageKind?: 'observed' | 'inferred';
+  timestamp?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AttackRelationshipEdge {
+  id: string;
+  incidentId: string;
+  sourceNodeId: string;
+  sourceNodeType: GraphNodeType;
+  sourceLabel: string;
+  targetNodeId: string;
+  targetNodeType: GraphNodeType;
+  targetLabel: string;
+  relationshipType: string;
+  stageKind: 'observed' | 'inferred';
+  mitreTechniqueId?: string;
+  mitreTechniqueName?: string;
+  evidenceSummary: string;
+  evidenceRefs: string[];
+  correlationWeight: number;
+  edgeSource: string;
+  observedAt: string;
+}
+
+export interface MitreTechniqueHit {
+  techniqueId: string;
+  techniqueName: string;
+  tactic: string;
+  stageKind: 'observed' | 'inferred';
+  evidenceEventIds: string[];
+}
+
+export interface AttackTimelineEntry {
+  id: string;
+  timestamp: string;
+  eventId: string;
+  title: string;
+  category: string;
+  srcIp: string;
+  asset: string;
+  severity: SeverityLevel;
+  stageKind: 'observed' | 'inferred';
+  mitreTechniqueId?: string;
+  mitreTactic?: string;
+  evidenceSummary: string;
+  sourceType: string;
+}
+
+export interface AttackIncident {
+  id: string;
+  title: string;
+  summary: string;
+  status: 'OPEN' | 'INVESTIGATING' | 'CONTAINED' | 'RESOLVED';
+  severity: SeverityLevel;
+  correlationScore: number;
+  mlConfidence: number | null;
+  affectedAssets: string[];
+  sourceIps: string[];
+  mitreTactics: string[];
+  mitreTechniques: MitreTechniqueHit[];
+  observedStages: string[];
+  inferredStages: string[];
+  eventCount: number;
+  originType: 'suricata_eve' | 'simulated' | 'mixed' | 'correlated';
+  firstSeen: string;
+  lastSeen: string;
+  nodes: AttackGraphNodeData[];
+  edges: AttackRelationshipEdge[];
+  timeline: AttackTimelineEntry[];
+}

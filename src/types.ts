@@ -71,3 +71,111 @@ export interface ChatMessage {
   timestamp: string;
   confidence?: number;
 }
+
+export interface PersistenceStatus {
+  persisted: boolean;
+  target: 'supabase';
+  error?: string;
+  errorCode?: string;
+  hint?: string;
+  recordsWritten?: number;
+}
+
+export type GraphNodeType = 'ip' | 'asset' | 'event' | 'alert' | 'incident';
+
+export interface AttackGraphNodeData {
+  id: string;
+  nodeType: GraphNodeType;
+  label: string;
+  subtitle?: string;
+  severity?: SeverityLevel;
+  mitreTechniqueId?: string;
+  mitreTactic?: string;
+  stageKind?: 'observed' | 'inferred';
+  timestamp?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AttackRelationshipEdge {
+  id: string;
+  incidentId: string;
+  sourceNodeId: string;
+  sourceNodeType: GraphNodeType;
+  sourceLabel: string;
+  targetNodeId: string;
+  targetNodeType: GraphNodeType;
+  targetLabel: string;
+  relationshipType: string;
+  stageKind: 'observed' | 'inferred';
+  mitreTechniqueId?: string;
+  mitreTechniqueName?: string;
+  evidenceSummary: string;
+  evidenceRefs: string[];
+  correlationWeight: number;
+  edgeSource: string;
+  observedAt: string;
+}
+
+export interface MitreTechniqueHit {
+  techniqueId: string;
+  techniqueName: string;
+  tactic: string;
+  stageKind: 'observed' | 'inferred';
+  evidenceEventIds: string[];
+}
+
+export interface AttackTimelineEntry {
+  id: string;
+  timestamp: string;
+  eventId: string;
+  title: string;
+  category: string;
+  srcIp: string;
+  asset: string;
+  severity: SeverityLevel;
+  stageKind: 'observed' | 'inferred';
+  mitreTechniqueId?: string;
+  mitreTactic?: string;
+  evidenceSummary: string;
+  sourceType: string;
+}
+
+export interface AttackIncident {
+  id: string;
+  title: string;
+  summary: string;
+  status: 'OPEN' | 'INVESTIGATING' | 'CONTAINED' | 'RESOLVED';
+  severity: SeverityLevel;
+  correlationScore: number;
+  mlConfidence: number | null;
+  affectedAssets: string[];
+  sourceIps: string[];
+  mitreTactics: string[];
+  mitreTechniques: MitreTechniqueHit[];
+  observedStages: string[];
+  inferredStages: string[];
+  eventCount: number;
+  originType: 'suricata_eve' | 'simulated' | 'mixed' | 'correlated';
+  firstSeen: string;
+  lastSeen: string;
+  nodes: AttackGraphNodeData[];
+  edges: AttackRelationshipEdge[];
+  timeline: AttackTimelineEntry[];
+}
+
+export interface SuricataWatcherStatus {
+  sensorName: string;
+  configured: boolean;
+  evePath: string | null;
+  wslDistro: string | null;
+  reachable: boolean;
+  status: 'healthy' | 'degraded' | 'offline' | 'unconfigured' | 'error';
+  lastHeartbeat: string | null;
+  lastIngestAt: string | null;
+  bytesOffset: number;
+  eventsIngested: number;
+  processingFailures: number;
+  eventLagMs: number | null;
+  lastError: string | null;
+  dbPersistence: PersistenceStatus | null;
+}

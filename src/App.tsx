@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
 import { Toast } from './components/Toast';
 import { RoleSwitcherModal } from './components/RoleSwitcherModal';
+import { testSupabaseConnection, type SupabaseConnectionResult } from './lib/supabase';
 import {
   NavigationTab,
   Operator,
@@ -47,6 +48,10 @@ export default function App() {
   const [isSimulating, setIsSimulating] = useState(false);
   const [isLiveTraffic, setIsLiveTraffic] = useState(true);
 
+  // API & Database Health State
+  const [apiHealthy, setApiHealthy] = useState<boolean | null>(null);
+  const [dbHealth, setDbHealth] = useState<SupabaseConnectionResult | null>(null);
+
   // Telemetry Collections
   const [trafficData, setTrafficData] = useState<TrafficPoint[]>(INITIAL_TRAFFIC_DATA);
   const [threatVector, setThreatVector] = useState<ThreatVector>(INITIAL_THREAT_VECTOR);
@@ -83,6 +88,46 @@ export default function App() {
       setToastMessage(null);
     }, 2500);
   };
+
+  // API & Supabase Health Check
+  const checkSystemHealth = useCallback(async (showToast = false) => {
+    const [apiResult, supabaseResult] = await Promise.all([
+      fetch('/api/health')
+        .then((res) => res.ok)
+        .catch(() => false),
+      testSupabaseConnection(),
+    ]);
+
+    setApiHealthy(apiResult);
+    setDbHealth(supabaseResult);
+
+    if (showToast) {
+      triggerToast(`API: ${apiResult ? 'OK' : 'ERR'} · ${supabaseResult.message}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    checkSystemHealth(false);
+  }, [checkSystemHealth]);
+
+  const refreshAnomaliesFromSupabase = useCallback(async () => {
+    try {
+      const res = await fetch('/api/anomalies');
+      const data = await res.json();
+      if (res.ok && data.persistence?.persisted && Array.isArray(data.anomalies) && data.anomalies.length > 0) {
+        setAnomalies(data.anomalies);
+        setThreatsCount(
+          data.anomalies.filter(
+            (a: AnomalyEvent) => a.status === 'UNREVIEWED'
+          ).length
+        );
+      } else if (!res.ok && data.persistence?.error) {
+        triggerToast(`Supabase: ${data.persistence.errorCode || 'ERR'} — check Attack Chain / DB status`);
+      }
+    } catch {
+      // ignore transient network check error here; surfaced in health indicator
+    }
+  }, []);
 
   // Tab Handler with Toast
   const handleTabChange = (tab: NavigationTab) => {
@@ -367,6 +412,9 @@ export default function App() {
           isSimulating={isSimulating}
           operator={operator}
           onOpenRoleModal={() => setIsRoleModalOpen(true)}
+          apiHealthy={apiHealthy}
+          dbHealth={dbHealth}
+          onRefreshHealth={() => checkSystemHealth(true)}
         />
 
         {/* Tab View Switching */}
@@ -410,7 +458,12 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'replay' && <AttackReplayView />}
+        {activeTab === 'replay' && (
+          <AttackReplayView
+            anomalies={anomalies}
+            onAnomaliesUpdated={refreshAnomaliesFromSupabase}
+          />
+        )}
 
         {activeTab === 'reports' && <ReportsView />}
       </main>

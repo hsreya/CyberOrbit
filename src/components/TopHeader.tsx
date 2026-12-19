@@ -1,6 +1,7 @@
 import React from 'react';
-import { Search, Radio, ChevronDown, Play } from 'lucide-react';
+import { Search, Radio, ChevronDown, Play, Database } from 'lucide-react';
 import { Operator, NavigationTab } from '../types';
+import type { SupabaseConnectionResult } from '../lib/supabase';
 
 interface TopHeaderProps {
   activeTab: NavigationTab;
@@ -10,6 +11,9 @@ interface TopHeaderProps {
   isSimulating: boolean;
   operator: Operator;
   onOpenRoleModal: () => void;
+  apiHealthy?: boolean | null;
+  dbHealth?: SupabaseConnectionResult | null;
+  onRefreshHealth?: () => void;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -20,6 +24,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   isSimulating,
   operator,
   onOpenRoleModal,
+  apiHealthy = null,
+  dbHealth = null,
+  onRefreshHealth,
 }) => {
   const titles: Record<NavigationTab, { breadcrumb: string; main: string }> = {
     overview: { breadcrumb: 'SOC COMMAND / PRODUCTION', main: 'Security Dashboard' },
@@ -76,6 +83,54 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           <span className="w-2 h-2 rounded-full bg-[#2d9d78] pulse-glow" />
           <span className="tracking-wide uppercase text-[11px]">ALL SYSTEMS LIVE</span>
         </div>
+
+        {/* API & Database Health Indicator */}
+        <button
+          id="healthIndicatorBtn"
+          type="button"
+          onClick={onRefreshHealth}
+          title={`API: ${apiHealthy === true ? 'OK' : apiHealthy === false ? 'Unavailable' : 'Checking...'} | DB: ${dbHealth?.message || 'Checking...'}`}
+          className="bg-white px-4 py-2.5 rounded-full text-[11px] font-bold text-[#253835] shadow-[0_10px_30px_rgba(40,60,57,0.06)] flex items-center gap-2 border border-[#d4deda]/60 cursor-pointer hover:bg-[#e3e9e6]/50 transition-colors"
+        >
+          <span className="flex items-center gap-1.5">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                apiHealthy === true
+                  ? 'bg-[#2d9d78]'
+                  : apiHealthy === false
+                  ? 'bg-[#d94b4b]'
+                  : 'bg-[#d49b28]'
+              }`}
+            />
+            <span className="tracking-wide uppercase">API</span>
+          </span>
+          <span className="text-[#d4deda]">|</span>
+          <span className="flex items-center gap-1.5">
+            <Database className="w-3 h-3 text-[#6c8582]" />
+            <span
+              className={`w-2 h-2 rounded-full ${
+                dbHealth?.status === 'connected'
+                  ? 'bg-[#2d9d78]'
+                  : dbHealth?.status === 'table_missing'
+                  ? 'bg-[#d49b28]'
+                  : dbHealth?.status === 'error'
+                  ? 'bg-[#d94b4b]'
+                  : 'bg-[#9cb1ae]'
+              }`}
+            />
+            <span className="tracking-wide uppercase">
+              {dbHealth?.status === 'connected'
+                ? 'DB OK'
+                : dbHealth?.status === 'table_missing'
+                ? 'DB NO SCHEMA'
+                : dbHealth?.status === 'unconfigured'
+                ? 'DB UNSET'
+                : dbHealth?.status === 'error'
+                ? 'DB ERR'
+                : 'DB ...'}
+            </span>
+          </span>
+        </button>
 
         {/* Role Button Dropdown */}
         <button
