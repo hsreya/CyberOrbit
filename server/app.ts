@@ -8,6 +8,7 @@ import {
   missingWriteClientStatus,
 } from './db/supabaseAdmin.ts';
 import {
+  correlateAndPersistSuricataAnomalies,
   getSuricataWatcherStatus,
   ingestSuricataEvePayload,
   pollConfiguredSuricataEveFile,
@@ -261,19 +262,7 @@ Provide a structured analysis including:
 
   router.post('/suricata/poll', async (_req, res) => {
     const result = await pollConfiguredSuricataEveFile();
-    let correlationPersistence = null;
-    let correlatedIncidents = [];
-
-    if (result.ingestResult && result.ingestResult.anomalies.length > 0) {
-      correlatedIncidents = buildAttackIncidents(result.ingestResult.anomalies);
-      correlationPersistence = await persistAttackIncidents(correlatedIncidents);
-    }
-
-    res.json({
-      ...result,
-      correlatedIncidents,
-      correlationPersistence,
-    });
+    res.json(result);
   });
 
   router.post('/suricata/eve', async (req, res) => {
@@ -292,10 +281,13 @@ Provide a structured analysis including:
 
     let incidents: ReturnType<typeof buildAttackIncidents> = [];
     let incidentPersistence = null;
+    let skippedUnchangedIncidents = 0;
 
     if (correlate && ingestResult.anomalies.length > 0) {
-      incidents = buildAttackIncidents(ingestResult.anomalies);
-      incidentPersistence = await persistAttackIncidents(incidents);
+      const corrResult = await correlateAndPersistSuricataAnomalies(ingestResult.anomalies);
+      incidents = corrResult.incidents;
+      incidentPersistence = corrResult.persistence;
+      skippedUnchangedIncidents = corrResult.skippedUnchanged;
     }
 
     const dbAllPersisted =
@@ -308,6 +300,7 @@ Provide a structured analysis including:
       ...ingestResult,
       incidents,
       incidentPersistence,
+      skippedUnchangedIncidents,
       dbAllPersisted,
     });
   });

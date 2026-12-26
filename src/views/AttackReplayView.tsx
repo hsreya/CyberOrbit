@@ -198,7 +198,7 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
       if (data.status) setSuricataStatus(data.status);
       if (data.ingestResult) {
         setEveResultMsg(
-          `Polled EVE file: ${data.ingestResult.parsedCount} event(s), ${data.ingestResult.alertsGenerated} alert(s), ${data.ingestResult.failedLines} parse error(s).`
+          `Polled EVE file: ${data.ingestResult.parsedCount} event(s), ${data.ingestResult.statsCount || 0} stats, ${data.ingestResult.ignoredCount || 0} ignored, ${data.ingestResult.alertsGenerated} alert(s), ${data.ingestResult.failedLines} error(s).`
         );
         if (data.correlationPersistence) {
           setPersistenceStatus(data.correlationPersistence);
@@ -247,7 +247,7 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
       }
 
       setEveResultMsg(
-        `Parsed ${data.parsedCount || 0} EVE record(s), generated ${data.alertsGenerated || 0} alert(s), ${data.failedLines || 0} failed line(s). DB persisted: ${data.dbAllPersisted ? 'YES' : 'NO'}.`
+        `Parsed ${data.parsedCount || 0} EVE record(s), ${data.statsCount || 0} stats, ${data.ignoredCount || 0} ignored, generated ${data.alertsGenerated || 0} alert(s), ${data.failedLines || 0} error(s). DB persisted: ${data.dbAllPersisted ? 'YES' : 'NO'}.`
       );
 
       if (Array.isArray(data.incidents) && data.incidents.length > 0) {
@@ -404,9 +404,17 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
                   </div>
                   <div className="text-[11px] text-[#6c8582] font-mono-code mt-0.5">
                     {suricataStatus?.evePath
-                      ? `Path: ${suricataStatus.evePath} · Ingested: ${suricataStatus.eventsIngested} · Failures: ${suricataStatus.processingFailures}`
+                      ? `Path: ${suricataStatus.evePath} · Mode: ${suricataStatus.initialPositionMode} · Offset: ${suricataStatus.bytesOffset.toLocaleString()}B · Events: ${suricataStatus.eventsIngested} · Stats: ${suricataStatus.statsEventsCount} · Ignored: ${suricataStatus.ignoredEventsCount} · Errors: ${suricataStatus.processingFailures}`
                       : suricataStatus?.lastError ||
                         'Configure SURICATA_EVE_PATH or SURICATA_WSL_DISTRO in .env.local, or ship EVE JSONL to POST /api/suricata/eve.'}
+                    {suricataStatus?.latestStats && (
+                      <span className="block text-[10px] text-[#334d4a] mt-0.5">
+                        Engine Stats — Rules: {suricataStatus.latestStats.rulesLoaded ?? 'N/A'} ·
+                        Kernel Pkts: {suricataStatus.latestStats.kernelPackets ?? 'N/A'} ·
+                        Drops: {suricataStatus.latestStats.kernelDrops ?? 0} ·
+                        Active Flows: {suricataStatus.latestStats.activeFlows ?? 'N/A'}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>

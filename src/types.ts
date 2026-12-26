@@ -163,6 +163,18 @@ export interface AttackIncident {
   timeline: AttackTimelineEntry[];
 }
 
+export interface SuricataStatsSnapshot {
+  timestamp: string;
+  uptimeSec: number | null;
+  kernelPackets: number | null;
+  kernelDrops: number | null;
+  captureErrors: number | null;
+  alertsTotal: number | null;
+  rulesLoaded: number | null;
+  activeFlows: number | null;
+  totalFlows: number | null;
+}
+
 export interface SuricataWatcherStatus {
   sensorName: string;
   configured: boolean;
@@ -170,12 +182,23 @@ export interface SuricataWatcherStatus {
   wslDistro: string | null;
   reachable: boolean;
   status: 'healthy' | 'degraded' | 'offline' | 'unconfigured' | 'error';
+  initialPositionMode: 'end' | 'beginning';
+  backfillBytes: number;
+  initializedOffset: boolean;
   lastHeartbeat: string | null;
   lastIngestAt: string | null;
   bytesOffset: number;
   eventsIngested: number;
+  statsEventsCount: number;
+  ignoredEventsCount: number;
   processingFailures: number;
   eventLagMs: number | null;
   lastError: string | null;
+  latestStats: SuricataStatsSnapshot | null;
+  lastCorrelatedAt: string | null;
+  incidentsCorrelated: number;
+  incidentsPersisted: number;
+  skippedUnchangedIncidents: number;
+  lastCorrelationError: string | null;
   dbPersistence: PersistenceStatus | null;
 }
