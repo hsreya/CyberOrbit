@@ -163,7 +163,7 @@ export const PriorityTriageStream: React.FC<PriorityTriageStreamProps> = ({
                   Confidence
                 </span>
                 <span className="font-bold text-[#2d9d78]">
-                  {selectedAnomaly.confidence}%
+                  {selectedAnomaly.confidence > 0 ? `${selectedAnomaly.confidence}%` : 'Rule match'}
                 </span>
               </div>
               <div>
@@ -180,7 +180,7 @@ export const PriorityTriageStream: React.FC<PriorityTriageStreamProps> = ({
                   Vector
                 </span>
                 <span className="font-medium text-[#253835]">
-                  {selectedAnomaly.attackVector || 'Network Spike'}
+                  {selectedAnomaly.attackVector || 'Not specified'}
                 </span>
               </div>
               <div>
@@ -222,7 +222,7 @@ export const PriorityTriageStream: React.FC<PriorityTriageStreamProps> = ({
                 className="bg-[#d49b28] hover:bg-[#b8821a] text-white font-bold py-2 px-5 rounded-full text-xs border-none cursor-pointer flex items-center gap-2"
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>Confirm & Mitigate</span>
+                <span>Confirm Alert</span>
               </button>
             </div>
           </div>

@@ -44,6 +44,8 @@ export interface SuricataWatcherStatus {
   backfillBytes: number;
   initializedOffset: boolean;
   lastHeartbeat: string | null;
+  /** When Suricata last wrote to its log (not when we last polled). */
+  lastSensorActivityAt: string | null;
   lastIngestAt: string | null;
   bytesOffset: number;
   eventsIngested: number;
@@ -63,6 +65,8 @@ export interface SuricataWatcherStatus {
 
 export interface SuricataIngestResult {
   parsedCount: number;
+  duplicateCount: number;
+  rejectedRows: number;
   statsCount: number;
   ignoredCount: number;
   failedLines: number;
@@ -123,6 +127,7 @@ const watcherState: SuricataWatcherStatus = {
   backfillBytes: 0,
   initializedOffset: false,
   lastHeartbeat: null,
+  lastSensorActivityAt: null,
   lastIngestAt: null,
   bytesOffset: 0,
   eventsIngested: 0,
@@ -154,6 +159,7 @@ export function resetSuricataWatcherStateForTest() {
   watcherState.backfillBytes = 0;
   watcherState.initializedOffset = false;
   watcherState.lastHeartbeat = null;
+  watcherState.lastSensorActivityAt = null;
   watcherState.lastIngestAt = null;
   watcherState.bytesOffset = 0;
   watcherState.eventsIngested = 0;
@@ -258,16 +264,13 @@ function mapSuricataSeverity(rawSeverity: unknown, eventType: string): SeverityL
   return 'LOW';
 }
 
-function resolveAssetLabel(destIp: string, hostField?: unknown): string {
-  if (typeof hostField === 'string' && hostField.trim()) {
-    return hostField.trim();
-  }
-  if (destIp.endsWith('.10') || destIp === '10.0.1.10') return 'gateway-01';
-  if (destIp.endsWith('.20') || destIp === '10.0.1.20') return 'edge-api-02';
-  if (destIp.endsWith('.30') || destIp === '10.0.2.30') return 'auth-service';
-  if (destIp.endsWith('.40') || destIp === '10.0.3.40') return 'db-cluster-prod';
-  if (destIp.endsWith('.53') || destIp === '10.0.1.53') return 'dns-resolver-04';
-  return destIp;
+function isPrivateIp(ip: string): boolean {
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|f[cd][0-9a-f]{2}:|fe80:)/i.test(ip);
+}
+
+/** The asset is the host on our side of the connection, always shown by its observed address. */
+function resolveAssetLabel(srcIp: string, destIp: string): string {
+  return !isPrivateIp(destIp) && isPrivateIp(srcIp) ? srcIp : destIp;
 }
 
 function buildPayloadSnippet(raw: Record<string, unknown>, eventType: string): string {
@@ -350,19 +353,10 @@ export function normalizeSuricataEveRecord(
   const proto = typeof raw.proto === 'string' ? raw.proto.toUpperCase() : 'TCP';
   const appProto = typeof raw.app_proto === 'string' ? raw.app_proto : undefined;
   const severity = mapSuricataSeverity(alert?.severity, eventType);
-  const asset = resolveAssetLabel(destIp, raw.host);
+  const asset = resolveAssetLabel(srcIp, destIp);
 
-  const dedupeMaterial = [
-    eventTimestamp,
-    eventType,
-    flowId || '',
-    srcIp,
-    srcPort ?? '',
-    destIp,
-    destPort ?? '',
-    signatureId ?? '',
-    signature || '',
-  ].join('|');
+  // Hash the full record: distinct events can share a flow and the same millisecond.
+  const dedupeMaterial = `${originType}|${JSON.stringify(raw)}`;
   const dedupeKey = crypto.createHash('sha256').update(dedupeMaterial).digest('hex');
 
   return {
@@ -394,8 +388,7 @@ export function suricataEventToCorrelatableAnomaly(
   const isAlertLike =
     ev.eventType === 'alert' ||
     ev.eventType === 'anomaly' ||
-    (ev.eventType === 'dns' && ev.severity !== 'LOW') ||
-    (ev.eventType === 'ssh' && ev.destPort === 22);
+    ev.eventType === 'drop';
 
   if (!isAlertLike) return null;
 
@@ -412,7 +405,7 @@ export function suricataEventToCorrelatableAnomaly(
     status: ev.action === 'blocked' || ev.action === 'drop' ? 'MITIGATED' : 'UNREVIEWED',
     confidence: null, // Suricata signature match is rule-based, not an ML probability
     payloadSnippet: buildPayloadSnippet(ev.rawEve, ev.eventType),
-    geoOrigin: 'External / Suricata Sensor',
+    geoOrigin: 'Unknown', // no GeoIP lookup until Phase 3
     attackVector: ev.category || ev.eventType,
     sourceType: ev.originType,
     srcPort: ev.srcPort,
@@ -528,6 +521,21 @@ async function persistSensorHealthSnapshot(): Promise<PersistenceStatus> {
     return missingWriteClientStatus();
   }
 
+  if (!watcherState.initializedOffset) {
+    // The position is not known yet. Report the problem without erasing the saved position.
+    const { error } = await writeClient
+      .from('sensor_health')
+      .update({
+        status: watcherState.status,
+        last_error: watcherState.lastError,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('sensor_name', watcherState.sensorName);
+    return error
+      ? formatSupabaseError(error, 'Failed to persist sensor_health')
+      : { persisted: true, target: 'supabase' };
+  }
+
   const { error } = await writeClient.from('sensor_health').upsert(
     {
       sensor_name: watcherState.sensorName,
@@ -543,6 +551,8 @@ async function persistSensorHealthSnapshot(): Promise<PersistenceStatus> {
         evePath: watcherState.evePath,
         wslDistro: watcherState.wslDistro,
         reachable: watcherState.reachable,
+        lastSensorActivityAt: watcherState.lastSensorActivityAt,
+        lastIngestAt: watcherState.lastIngestAt,
         bytesOffset: watcherState.bytesOffset,
         fileIno: lastFileIno,
         initialPositionMode: watcherState.initialPositionMode,
@@ -671,190 +681,174 @@ export async function correlateAndPersistSuricataAnomalies(
   };
 }
 
+const WRITE_CHUNK_ROWS = 200;
+
+/** SQLSTATE classes 21/22/23: the row itself is unacceptable, so retrying can never succeed. */
+function isRowDataError(code: string | undefined): boolean {
+  return /^2[123][0-9A-Z]{3}$/.test(code || '');
+}
+
+/**
+ * Inserts rows, leaving existing ones untouched so a re-read never resets an analyst's status.
+ * If the database rejects a chunk for bad data, rows are retried singly and only bad ones skipped.
+ */
+async function insertNewRows(
+  table: string,
+  rows: Array<Record<string, unknown>>,
+  onConflict: string
+): Promise<{ status: PersistenceStatus; rejected: number }> {
+  const { writeClient } = getSupabaseClients();
+  if (!writeClient) return { status: missingWriteClientStatus(), rejected: 0 };
+
+  const options = { onConflict, ignoreDuplicates: true };
+  let rejected = 0;
+  for (let i = 0; i < rows.length; i += WRITE_CHUNK_ROWS) {
+    const chunk = rows.slice(i, i + WRITE_CHUNK_ROWS);
+    const { error } = await writeClient.from(table).upsert(chunk, options);
+    if (!error) continue;
+    if (!isRowDataError(error.code)) {
+      return { status: formatSupabaseError(error, `Failed to persist ${table}`), rejected };
+    }
+    for (const row of chunk) {
+      const { error: rowError } = await writeClient.from(table).upsert([row], options);
+      if (!rowError) continue;
+      if (!isRowDataError(rowError.code)) {
+        return { status: formatSupabaseError(rowError, `Failed to persist ${table}`), rejected };
+      }
+      rejected += 1;
+      console.warn(`[suricata] ${table} rejected row ${String(row.id)}: ${rowError.message}`);
+    }
+  }
+  return {
+    status: { persisted: true, target: 'supabase', recordsWritten: rows.length - rejected },
+    rejected,
+  };
+}
+
+/** Parses and stores EVE records. Does not touch collector state, so HTTP uploads cannot skew sensor health. */
 export async function ingestSuricataEvePayload(
   input: { eveJsonLines?: string; events?: unknown[] },
   originType: 'suricata_eve' | 'simulated' = 'suricata_eve'
 ): Promise<SuricataIngestResult> {
-  const {
-    events,
-    statsCount,
-    latestStats,
-    ignoredCount,
-    ignoredEventTypes,
-    parseErrors,
-  } = parseSuricataEveInput(input, originType);
+  const parsed = parseSuricataEveInput(input, originType);
 
-  watcherState.lastHeartbeat = new Date().toISOString();
-  watcherState.statsEventsCount += statsCount;
-  watcherState.ignoredEventsCount += ignoredCount;
-  watcherState.processingFailures += parseErrors.length;
-
-  if (latestStats) {
-    watcherState.latestStats = latestStats;
-  }
-  if (parseErrors.length > 0) {
-    watcherState.lastError = parseErrors[0];
-  } else if (statsCount > 0 || events.length > 0 || ignoredCount > 0) {
-    watcherState.lastError = null;
-  }
-
+  // Postgres rejects a whole batch that contains the same conflict key twice.
+  const events = Array.from(new Map(parsed.events.map((e) => [e.dedupeKey, e])).values());
   const anomalies = events
     .map(suricataEventToCorrelatableAnomaly)
     .filter((a): a is CorrelatableEvent => a !== null);
-
   const flowEvents = events.filter((e) => e.eventType === 'flow');
 
-  if (events.length > 0) {
-    const newestMs = Math.max(...events.map((e) => new Date(e.eventTimestamp).getTime()));
-    if (!Number.isNaN(newestMs)) {
-      watcherState.eventLagMs = Math.max(0, Date.now() - newestMs);
-    }
-    watcherState.lastIngestAt = new Date().toISOString();
-    watcherState.eventsIngested += events.length;
-  }
+  const eventWrite = await insertNewRows(
+    'suricata_events',
+    events.map((e) => ({
+      id: e.id,
+      dedupe_key: e.dedupeKey,
+      event_timestamp: e.eventTimestamp,
+      event_type: e.eventType,
+      flow_id: e.flowId ?? null,
+      src_ip: e.srcIp,
+      src_port: e.srcPort ?? null,
+      dest_ip: e.destIp,
+      dest_port: e.destPort ?? null,
+      proto: e.proto,
+      app_proto: e.appProto ?? null,
+      severity: e.severity,
+      signature: e.signature ?? null,
+      signature_id: e.signatureId ?? null,
+      category: e.category ?? null,
+      action: e.action ?? null,
+      asset: e.asset,
+      origin_type: e.originType,
+      raw_eve: e.rawEve,
+    })),
+    'dedupe_key'
+  );
 
-  const { writeClient } = getSupabaseClients();
-  let suricataPersistence: PersistenceStatus;
-  let anomalyPersistence: PersistenceStatus;
-  let flowPersistence: PersistenceStatus;
+  const anomalyWrite = await insertNewRows(
+    'anomalies',
+    anomalies.map((a) => ({
+      id: a.id,
+      severity: a.severity,
+      event: a.event,
+      ip: a.ip,
+      asset: a.asset,
+      timestamp: a.timestamp,
+      status: a.status,
+      confidence: a.confidence ?? 0,
+      payload_snippet: a.payloadSnippet,
+      geo_origin: a.geoOrigin,
+      cve_id: a.cveId ?? null,
+      attack_vector: a.attackVector ?? null,
+      source_type: a.sourceType,
+      src_port: a.srcPort ?? null,
+      dest_port: a.destPort ?? null,
+      proto: a.proto ?? null,
+      suricata_event_id: a.id,
+      observed_at: a.observedAtIso,
+    })),
+    'id'
+  );
 
-  if (!writeClient) {
-    const missing = missingWriteClientStatus();
-    suricataPersistence = missing;
-    anomalyPersistence = missing;
-    flowPersistence = missing;
-    watcherState.dbPersistence = missing;
-  } else {
-    if (events.length > 0) {
-      const { error } = await writeClient.from('suricata_events').upsert(
-        events.map((e) => ({
-          id: e.id,
-          dedupe_key: e.dedupeKey,
-          event_timestamp: e.eventTimestamp,
-          event_type: e.eventType,
-          flow_id: e.flowId ?? null,
-          src_ip: e.srcIp,
-          src_port: e.srcPort ?? null,
-          dest_ip: e.destIp,
-          dest_port: e.destPort ?? null,
-          proto: e.proto,
-          app_proto: e.appProto ?? null,
-          severity: e.severity,
-          signature: e.signature ?? null,
-          signature_id: e.signatureId ?? null,
-          category: e.category ?? null,
-          action: e.action ?? null,
-          asset: e.asset,
-          origin_type: e.originType,
-          raw_eve: e.rawEve,
-        })),
-        { onConflict: 'dedupe_key' }
-      );
-      suricataPersistence = error
-        ? formatSupabaseError(error, 'Failed to persist suricata_events')
-        : { persisted: true, target: 'supabase', recordsWritten: events.length };
-    } else {
-      suricataPersistence = { persisted: true, target: 'supabase', recordsWritten: 0 };
-    }
-
-    if (anomalies.length > 0) {
-      const { error } = await writeClient.from('anomalies').upsert(
-        anomalies.map((a) => ({
-          id: a.id,
-          severity: a.severity,
-          event: a.event,
-          ip: a.ip,
-          asset: a.asset,
-          timestamp: a.timestamp,
-          status: a.status,
-          confidence: a.confidence ?? 0,
-          payload_snippet: a.payloadSnippet,
-          geo_origin: a.geoOrigin,
-          cve_id: a.cveId ?? null,
-          attack_vector: a.attackVector ?? null,
-          source_type: a.sourceType,
-          src_port: a.srcPort ?? null,
-          dest_port: a.destPort ?? null,
-          proto: a.proto ?? null,
-          suricata_event_id: a.id,
-          observed_at: a.observedAtIso,
-        })),
-        { onConflict: 'id' }
-      );
-      anomalyPersistence = error
-        ? formatSupabaseError(error, 'Failed to persist anomalies')
-        : { persisted: true, target: 'supabase', recordsWritten: anomalies.length };
-    } else {
-      anomalyPersistence = { persisted: true, target: 'supabase', recordsWritten: 0 };
-    }
-
-    if (flowEvents.length > 0) {
-      const { error } = await writeClient.from('network_flows').upsert(
-        flowEvents.map((e) => {
-          const flowObj = (e.rawEve.flow as Record<string, unknown> | undefined) || {};
-          const bytes =
-            Number(flowObj.bytes_toserver || 0) + Number(flowObj.bytes_toclient || 0);
-          const packets =
-            Number(flowObj.pkts_toserver || 0) + Number(flowObj.pkts_toclient || 0);
-          return {
-            id: `fl-${e.dedupeKey.slice(0, 14)}`,
-            dedupe_key: e.dedupeKey,
-            source_ip: e.srcIp,
-            dest_ip: e.destIp,
-            source_port: e.srcPort ?? null,
-            dest_port: e.destPort ?? 0,
-            protocol: (e.appProto || e.proto || 'TCP').toUpperCase(),
-            bytes,
-            packets,
-            node: e.asset,
-            status: e.action === 'drop' ? 'DROPPED' : 'ESTABLISHED',
-            flow_id: e.flowId ?? null,
-            source_type: e.originType,
-            recorded_at: e.eventTimestamp,
-          };
-        }),
-        { onConflict: 'dedupe_key' }
-      );
-      flowPersistence = error
-        ? formatSupabaseError(error, 'Failed to persist network_flows')
-        : { persisted: true, target: 'supabase', recordsWritten: flowEvents.length };
-    } else {
-      flowPersistence = { persisted: true, target: 'supabase', recordsWritten: 0 };
-    }
-
-    watcherState.dbPersistence =
-      !suricataPersistence.persisted
-        ? suricataPersistence
-        : !anomalyPersistence.persisted
-        ? anomalyPersistence
-        : !flowPersistence.persisted
-        ? flowPersistence
-        : suricataPersistence;
-
-    await persistSensorHealthSnapshot().catch(() => undefined);
-  }
+  const flowWrite = await insertNewRows(
+    'network_flows',
+    flowEvents.map((e) => {
+      const flow = (e.rawEve.flow as Record<string, unknown> | undefined) || {};
+      return {
+        id: `fl-${e.dedupeKey.slice(0, 14)}`,
+        dedupe_key: e.dedupeKey,
+        source_ip: e.srcIp,
+        dest_ip: e.destIp,
+        source_port: e.srcPort ?? null,
+        dest_port: e.destPort ?? 0,
+        protocol: (e.appProto && e.appProto !== 'failed' ? e.appProto : e.proto).toUpperCase(),
+        bytes: Number(flow.bytes_toserver || 0) + Number(flow.bytes_toclient || 0),
+        packets: Number(flow.pkts_toserver || 0) + Number(flow.pkts_toclient || 0),
+        node: e.asset,
+        status: String(flow.action === 'drop' ? 'dropped' : flow.state || 'unknown').toUpperCase(),
+        flow_id: e.flowId ?? null,
+        source_type: e.originType,
+        recorded_at: e.eventTimestamp,
+      };
+    }),
+    'dedupe_key'
+  );
 
   return {
     parsedCount: events.length,
-    statsCount,
-    ignoredCount,
-    failedLines: parseErrors.length,
+    duplicateCount: parsed.events.length - events.length,
+    rejectedRows: eventWrite.rejected + anomalyWrite.rejected + flowWrite.rejected,
+    statsCount: parsed.statsCount,
+    ignoredCount: parsed.ignoredCount,
+    failedLines: parsed.parseErrors.length,
     alertsGenerated: anomalies.length,
     flowsGenerated: flowEvents.length,
     events,
     anomalies,
-    latestStats,
-    ignoredEventTypes,
+    latestStats: parsed.latestStats,
+    ignoredEventTypes: parsed.ignoredEventTypes,
     persistence: {
-      suricataEvents: suricataPersistence,
-      anomalies: anomalyPersistence,
-      networkFlows: flowPersistence,
+      suricataEvents: eventWrite.status,
+      anomalies: anomalyWrite.status,
+      networkFlows: flowWrite.status,
     },
-    parseErrors,
+    parseErrors: parsed.parseErrors,
   };
 }
 
-async function computeSafeInitialOffset(
+async function readSensorHealthRow() {
+  const { readClient } = getSupabaseClients();
+  if (!readClient) return null;
+  const { data, error } = await readClient
+    .from('sensor_health')
+    .select('*')
+    .eq('sensor_name', watcherState.sensorName)
+    .maybeSingle();
+  if (error) throw new Error(`Could not read saved collector position: ${error.message}`);
+  return data;
+}
+
+async function computeInitialOffset(
   handle: fs.FileHandle,
   fileSize: number,
   fileIno: number,
@@ -863,88 +857,96 @@ async function computeSafeInitialOffset(
   backfillBytes: number,
   resumeFromDb: boolean
 ): Promise<number> {
-  // 1. Optional safe resume from persisted sensor_health offset if same file & not rotated
-  if (resumeFromDb) {
-    const { readClient } = getSupabaseClients();
-    if (readClient) {
-      const { data, error } = await readClient
-        .from('sensor_health')
-        .select('details')
-        .eq('sensor_name', watcherState.sensorName)
-        .maybeSingle();
-
-      if (!error && data?.details && typeof data.details === 'object') {
-        const details = data.details as Record<string, unknown>;
-        const savedPath = typeof details.evePath === 'string' ? details.evePath : null;
-        const savedOffset = typeof details.bytesOffset === 'number' ? details.bytesOffset : -1;
-        const savedIno = typeof details.fileIno === 'number' ? details.fileIno : 0;
-        const sameIno = savedIno === 0 || fileIno === 0 || savedIno === fileIno;
-
-        if (savedPath === resolvedPath && sameIno && savedOffset >= 0 && savedOffset <= fileSize) {
-          return savedOffset;
-        }
-      }
-    }
+  // 1. Resume the saved position. A read failure throws, so we retry instead of skipping events.
+  const saved = resumeFromDb ? await readSensorHealthRow() : null;
+  const details = (saved?.details || {}) as Record<string, unknown>;
+  if (details.evePath === resolvedPath && typeof details.bytesOffset === 'number') {
+    watcherState.eventsIngested = Number(saved?.events_ingested || 0);
+    const savedIno = typeof details.fileIno === 'number' ? details.fileIno : 0;
+    const sameFile = savedIno === 0 || fileIno === 0 || savedIno === fileIno;
+    // Rotated or truncated while we were stopped: everything in the current file is new.
+    return sameFile && details.bytesOffset <= fileSize ? details.bytesOffset : 0;
   }
 
-  // 2. Explicit full historical backfill mode
-  if (initialPosition === 'beginning') {
-    return 0;
-  }
-
-  // 3. Default safe 'end' mode (or bounded tail backfill aligned to newline)
-  if (backfillBytes <= 0 || fileSize === 0) {
-    return fileSize;
-  }
-
+  // 2. First run on this file.
+  if (initialPosition === 'beginning') return 0;
+  if (backfillBytes <= 0) return fileSize;
   const approxStart = Math.max(0, fileSize - backfillBytes);
-  if (approxStart === 0) {
-    return 0;
-  }
+  if (approxStart === 0) return 0;
 
-  // Align forward to the next newline boundary so we never split a JSON line
-  const probeLen = Math.min(64 * 1024, fileSize - approxStart);
-  const probeBuf = Buffer.alloc(probeLen);
-  const { bytesRead } = await handle.read(probeBuf, 0, probeLen, approxStart);
-  const nlIndex = probeBuf.subarray(0, bytesRead).indexOf(0x0a); // '\n'
-  if (nlIndex === -1) {
-    return fileSize;
-  }
-  return approxStart + nlIndex + 1;
+  // Align forward to the next newline so a JSON line is never split.
+  const probe = Buffer.alloc(Math.min(64 * 1024, fileSize - approxStart));
+  const { bytesRead } = await handle.read(probe, 0, probe.length, approxStart);
+  const newline = probe.subarray(0, bytesRead).indexOf(0x0a);
+  return newline === -1 ? fileSize : approxStart + newline + 1;
 }
 
-export async function pollConfiguredSuricataEveFile(
+function staleAfterMs(): number {
+  // Suricata writes a stats record every 8 seconds by default, even with no traffic.
+  const configured = Number(process.env.SURICATA_STALE_AFTER_MS);
+  return Number.isFinite(configured) && configured >= 10_000 ? configured : 60_000;
+}
+
+/** Sets status from evidence: is the log readable, are writes landing, and is Suricata still writing? */
+function updateHealth(problem: string | null) {
+  const last = watcherState.lastSensorActivityAt ? Date.parse(watcherState.lastSensorActivityAt) : NaN;
+  const silent = !(Date.now() - last <= staleAfterMs());
+  if (problem) {
+    watcherState.status = 'degraded';
+    watcherState.lastError = problem;
+  } else if (silent) {
+    watcherState.status = 'offline';
+    watcherState.lastError = `Suricata has written nothing since ${watcherState.lastSensorActivityAt ?? 'startup'}. Check that Ubuntu and the suricata service are running.`;
+  } else {
+    watcherState.status = 'healthy';
+    watcherState.lastError = null;
+  }
+}
+
+let pollInFlight: Promise<PollSuricataResponse> | null = null;
+
+/** Only one poll runs at a time; overlapping callers share its result. */
+export function pollConfiguredSuricataEveFile(
   options?: PollSuricataOptions
 ): Promise<PollSuricataResponse> {
+  if (!pollInFlight) {
+    pollInFlight = pollOnce(options).finally(() => {
+      pollInFlight = null;
+    });
+  }
+  return pollInFlight;
+}
+
+async function pollOnce(options?: PollSuricataOptions): Promise<PollSuricataResponse> {
   const configured = resolveConfiguredEvePath();
   const evePath = options?.evePath ?? configured.evePath;
-  const wslDistro = configured.wslDistro;
   const { initialPosition, backfillBytes } = resolveInitialPositionConfig(options);
   const chunkSizeBytes = Math.max(1024, options?.chunkSizeBytes ?? 2 * 1024 * 1024);
-  const resumeFromDb = options?.resumeFromDb ?? true;
-  const shouldCorrelate = options?.correlate ?? true;
+
+  let ingestResult: SuricataIngestResult | null = null;
+  let correlatedIncidents: AttackIncident[] = [];
+  let correlationPersistence: PersistenceStatus | null = null;
+  const respond = async (): Promise<PollSuricataResponse> => {
+    // An unconfigured host must not overwrite the health of the machine that runs the sensor.
+    if (evePath) await persistSensorHealthSnapshot().catch(() => undefined);
+    return { status: { ...watcherState }, ingestResult, correlatedIncidents, correlationPersistence };
+  };
 
   watcherState.evePath = evePath;
-  watcherState.wslDistro = wslDistro;
+  watcherState.wslDistro = configured.wslDistro;
   watcherState.configured = Boolean(evePath);
   watcherState.initialPositionMode = initialPosition;
   watcherState.backfillBytes = backfillBytes;
-  watcherState.lastHeartbeat = new Date().toISOString();
 
   if (!evePath) {
     watcherState.reachable = false;
     watcherState.status = 'unconfigured';
     watcherState.lastError =
       'SURICATA_EVE_PATH (or SURICATA_WSL_DISTRO) is not configured. HTTP ingestion at POST /api/suricata/eve remains available.';
-    await persistSensorHealthSnapshot().catch(() => undefined);
-    return {
-      status: { ...watcherState },
-      ingestResult: null,
-      correlatedIncidents: [],
-      correlationPersistence: null,
-    };
+    return respond();
   }
 
+  let handle: fs.FileHandle | null = null;
   try {
     const resolved = evePath.startsWith('\\\\') ? evePath : path.resolve(evePath);
     if (lastTrackedPath !== resolved) {
@@ -954,161 +956,142 @@ export async function pollConfiguredSuricataEveFile(
       lastFileIno = 0;
     }
 
-    const stat = await fs.stat(resolved);
-    watcherState.reachable = true;
-
-    const handle = await fs.open(resolved, 'r');
+    let size: number;
+    let ino: number;
     try {
-      if (!watcherState.initializedOffset) {
-        watcherState.bytesOffset = await computeSafeInitialOffset(
-          handle,
-          stat.size,
-          stat.ino,
-          resolved,
-          initialPosition,
-          backfillBytes,
-          resumeFromDb
-        );
-        watcherState.initializedOffset = true;
-        lastFileIno = stat.ino;
-      } else {
-        const rotatedByInode = lastFileIno !== 0 && stat.ino !== 0 && stat.ino !== lastFileIno;
-        const truncated = stat.size < watcherState.bytesOffset;
-        if (rotatedByInode || truncated) {
-          watcherState.bytesOffset = 0;
-        }
-        lastFileIno = stat.ino;
-      }
-
-      if (stat.size <= watcherState.bytesOffset) {
-        watcherState.status = 'healthy';
-        watcherState.lastError = null;
-        await persistSensorHealthSnapshot().catch(() => undefined);
-        return {
-          status: { ...watcherState },
-          ingestResult: null,
-          correlatedIncidents: [],
-          correlationPersistence: null,
-        };
-      }
-
-      const bytesToRead = Math.min(stat.size - watcherState.bytesOffset, chunkSizeBytes);
-      const buffer = Buffer.alloc(bytesToRead);
-      const { bytesRead } = await handle.read(buffer, 0, bytesToRead, watcherState.bytesOffset);
-      const readSlice = buffer.subarray(0, bytesRead);
-      const lastNewlineByte = readSlice.lastIndexOf(0x0a); // '\n'
-
-      if (lastNewlineByte === -1) {
-        // Incomplete line at EOF: wait for next poll unless a single line exceeds chunkSizeBytes
-        if (bytesRead >= chunkSizeBytes && stat.size > watcherState.bytesOffset + bytesRead) {
-          watcherState.bytesOffset += bytesRead;
-          watcherState.processingFailures += 1;
-          watcherState.lastError = `Oversized Suricata EVE line exceeded ${chunkSizeBytes} bytes without newline.`;
-          watcherState.status = 'degraded';
-        } else {
-          watcherState.status = 'healthy';
-        }
-        await persistSensorHealthSnapshot().catch(() => undefined);
-        return {
-          status: { ...watcherState },
-          ingestResult: null,
-          correlatedIncidents: [],
-          correlationPersistence: null,
-        };
-      }
-
-      const completeBytes = readSlice.subarray(0, lastNewlineByte + 1);
-      const completeText = completeBytes.toString('utf8');
-      watcherState.bytesOffset += completeBytes.length;
-
-      if (!completeText.trim()) {
-        watcherState.status = 'healthy';
-        await persistSensorHealthSnapshot().catch(() => undefined);
-        return {
-          status: { ...watcherState },
-          ingestResult: null,
-          correlatedIncidents: [],
-          correlationPersistence: null,
-        };
-      }
-
-      const ingestResult = await ingestSuricataEvePayload(
-        { eveJsonLines: completeText },
-        'suricata_eve'
-      );
-
-      let correlatedIncidents: AttackIncident[] = [];
-      let correlationPersistence: PersistenceStatus | null = null;
-
-      if (shouldCorrelate && ingestResult.anomalies.length > 0) {
-        const corrResult = await correlateAndPersistSuricataAnomalies(ingestResult.anomalies);
-        correlatedIncidents = corrResult.incidents;
-        correlationPersistence = corrResult.persistence;
-      }
-
-      const hasDbError =
-        !ingestResult.persistence.suricataEvents.persisted ||
-        !ingestResult.persistence.anomalies.persisted ||
-        !ingestResult.persistence.networkFlows.persisted ||
-        (correlationPersistence ? !correlationPersistence.persisted : false);
-
-      watcherState.status =
-        ingestResult.failedLines > 0 || hasDbError ? 'degraded' : 'healthy';
-
-      await persistSensorHealthSnapshot().catch(() => undefined);
-
-      return {
-        status: { ...watcherState },
-        ingestResult,
-        correlatedIncidents,
-        correlationPersistence,
-      };
-    } finally {
-      await handle.close();
+      handle = await fs.open(resolved, 'r');
+      const stat = await handle.stat();
+      size = stat.size;
+      ino = stat.ino;
+      watcherState.lastSensorActivityAt = new Date(stat.mtimeMs).toISOString();
+      watcherState.lastHeartbeat = watcherState.lastSensorActivityAt;
+      watcherState.reachable = true;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to access EVE JSON path';
+      watcherState.reachable = false;
+      watcherState.status = 'error';
+      watcherState.lastError = `Failed reading Suricata EVE file (${evePath}): ${msg}`;
+      return await respond();
     }
+
+    if (!watcherState.initializedOffset) {
+      watcherState.bytesOffset = await computeInitialOffset(
+        handle,
+        size,
+        ino,
+        resolved,
+        initialPosition,
+        backfillBytes,
+        options?.resumeFromDb ?? true
+      );
+      watcherState.initializedOffset = true;
+    } else if (
+      (lastFileIno !== 0 && ino !== 0 && ino !== lastFileIno) ||
+      size < watcherState.bytesOffset
+    ) {
+      watcherState.bytesOffset = 0; // rotated or truncated
+    }
+    lastFileIno = ino;
+
+    const buffer = Buffer.alloc(Math.min(size - watcherState.bytesOffset, chunkSizeBytes));
+    const { bytesRead } = buffer.length
+      ? await handle.read(buffer, 0, buffer.length, watcherState.bytesOffset)
+      : { bytesRead: 0 };
+    const completeLength = buffer.subarray(0, bytesRead).lastIndexOf(0x0a) + 1;
+
+    if (completeLength === 0) {
+      if (bytesRead >= chunkSizeBytes) {
+        watcherState.bytesOffset += bytesRead;
+        watcherState.processingFailures += 1;
+        updateHealth(`Skipped an EVE line longer than ${chunkSizeBytes} bytes.`);
+      } else {
+        updateHealth(null); // nothing new, or a line still being written
+      }
+      return await respond();
+    }
+
+    ingestResult = await ingestSuricataEvePayload(
+      { eveJsonLines: buffer.toString('utf8', 0, completeLength) },
+      'suricata_eve'
+    );
+    const failedWrite = Object.values(ingestResult.persistence).find((p) => !p.persisted);
+    watcherState.dbPersistence = failedWrite ?? ingestResult.persistence.suricataEvents;
+    if (failedWrite) {
+      // Keep the position: the same bytes are read again next poll, and inserts are idempotent.
+      updateHealth(`${failedWrite.error} New events are kept in the log and will be retried.`);
+      return await respond();
+    }
+
+    if ((options?.correlate ?? true) && ingestResult.anomalies.length > 0) {
+      const result = await correlateAndPersistSuricataAnomalies(ingestResult.anomalies);
+      correlatedIncidents = result.incidents;
+      correlationPersistence = result.persistence;
+      if (
+        correlationPersistence &&
+        !correlationPersistence.persisted &&
+        !isRowDataError(correlationPersistence.errorCode)
+      ) {
+        updateHealth(`${correlationPersistence.error} Correlation will be retried.`);
+        return await respond();
+      }
+    }
+
+    // Everything is stored, so it is now safe to move past these bytes.
+    watcherState.bytesOffset += completeLength;
+    watcherState.eventsIngested += ingestResult.parsedCount;
+    watcherState.statsEventsCount += ingestResult.statsCount;
+    watcherState.ignoredEventsCount += ingestResult.ignoredCount;
+    watcherState.processingFailures += ingestResult.failedLines + ingestResult.rejectedRows;
+    if (ingestResult.latestStats) watcherState.latestStats = ingestResult.latestStats;
+    if (ingestResult.events.length > 0) {
+      watcherState.lastIngestAt = new Date().toISOString();
+      const newest = ingestResult.events.reduce(
+        (max, e) => Math.max(max, Date.parse(e.eventTimestamp)),
+        0
+      );
+      // The column is a 32-bit integer; an old backlog could exceed it.
+      watcherState.eventLagMs = Math.min(2_147_483_647, Math.max(0, Date.now() - newest));
+    }
+
+    const dataProblem =
+      ingestResult.parseErrors[0] ||
+      (ingestResult.rejectedRows > 0
+        ? `${ingestResult.rejectedRows} record(s) were rejected by the database.`
+        : null) ||
+      (correlationPersistence?.persisted === false ? correlationPersistence.error || null : null);
+    updateHealth(dataProblem);
+    return await respond();
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unable to access EVE JSON path';
-    watcherState.reachable = false;
-    watcherState.status = 'error';
-    watcherState.lastError = `Failed reading Suricata EVE file (${evePath}): ${msg}`;
-    await persistSensorHealthSnapshot().catch(() => undefined);
-    return {
-      status: { ...watcherState },
-      ingestResult: null,
-      correlatedIncidents: [],
-      correlationPersistence: null,
-    };
+    updateHealth(err instanceof Error ? err.message : 'Collector poll failed.');
+    return await respond();
+  } finally {
+    await handle?.close();
   }
 }
 
+/** Collector status. Hosts that do not run the collector report the status it saved in Supabase. */
 export async function getSuricataWatcherStatus(): Promise<SuricataWatcherStatus> {
   const { evePath, wslDistro } = resolveConfiguredEvePath();
-  const { initialPosition, backfillBytes } = resolveInitialPositionConfig();
-  watcherState.evePath = evePath;
-  watcherState.wslDistro = wslDistro;
-  watcherState.configured = Boolean(evePath);
-  watcherState.initialPositionMode = initialPosition;
-  watcherState.backfillBytes = backfillBytes;
-
   if (evePath) {
-    try {
-      await fs.access(evePath.startsWith('\\\\') ? evePath : path.resolve(evePath));
-      watcherState.reachable = true;
-      if (watcherState.status === 'unconfigured' || watcherState.status === 'error') {
-        watcherState.status = 'healthy';
-        watcherState.lastError = null;
-      }
-    } catch (err: unknown) {
-      watcherState.reachable = false;
-      watcherState.status = 'error';
-      watcherState.lastError =
-        err instanceof Error ? err.message : `Cannot access ${evePath}`;
-    }
-  } else {
-    watcherState.status = 'unconfigured';
+    return { ...watcherState, configured: true, evePath, wslDistro };
   }
 
-  return { ...watcherState };
+  const row = await readSensorHealthRow().catch(() => null);
+  if (!row) return { ...watcherState };
+  const details = (row.details || {}) as Partial<SuricataWatcherStatus>;
+  const collectorStopped = !(Date.now() - Date.parse(row.updated_at) <= staleAfterMs());
+  return {
+    ...watcherState,
+    ...details,
+    status: collectorStopped ? 'offline' : row.status,
+    lastHeartbeat: row.last_heartbeat,
+    eventsIngested: row.events_ingested,
+    processingFailures: row.processing_failures,
+    eventLagMs: row.event_lag_ms,
+    lastError: collectorStopped
+      ? `The collector last reported at ${row.updated_at}.`
+      : row.last_error,
+  };
 }
 
 let pollTimer: NodeJS.Timeout | null = null;
@@ -1117,9 +1100,11 @@ export function startSuricataBackgroundPoller() {
   loadServerEnv();
   const { evePath } = resolveConfiguredEvePath();
   if (!evePath || pollTimer) return;
-  const intervalMs = Math.max(2000, Number(process.env.SURICATA_POLL_INTERVAL_MS || 5000));
-  pollTimer = setInterval(() => {
-    void pollConfiguredSuricataEveFile();
-  }, intervalMs);
+  const intervalMs = Math.max(2000, Number(process.env.SURICATA_POLL_INTERVAL_MS) || 5000);
+  const poll = () => {
+    pollConfiguredSuricataEveFile().catch((err) => console.error('[suricata] Poll failed:', err));
+  };
+  poll();
+  pollTimer = setInterval(poll, intervalMs);
   pollTimer.unref?.();
 }

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Search, Radio, ChevronDown, Play, Database } from 'lucide-react';
-import { Operator, NavigationTab } from '../types';
+import { DataMode, Operator, NavigationTab, SuricataWatcherStatus } from '../types';
 import type { SupabaseConnectionResult } from '../lib/supabase';
 
 interface TopHeaderProps {
@@ -14,6 +14,9 @@ interface TopHeaderProps {
   apiHealthy?: boolean | null;
   dbHealth?: SupabaseConnectionResult | null;
   onRefreshHealth?: () => void;
+  dataMode: DataMode;
+  onToggleDataMode: () => void;
+  sensorStatus: SuricataWatcherStatus['status'] | null;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -27,6 +30,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   apiHealthy = null,
   dbHealth = null,
   onRefreshHealth,
+  dataMode,
+  onToggleDataMode,
+  sensorStatus,
 }) => {
   const titles: Record<NavigationTab, { breadcrumb: string; main: string }> = {
     overview: { breadcrumb: 'SOC COMMAND / PRODUCTION', main: 'Security Dashboard' },
@@ -78,11 +84,28 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </button>
         </div>
 
-        {/* Live Systems Status */}
-        <div className="bg-white px-4.5 py-2.5 rounded-full text-xs font-bold text-[#253835] shadow-[0_10px_30px_rgba(40,60,57,0.06)] flex items-center gap-2 border border-[#d4deda]/60 select-none">
-          <span className="w-2 h-2 rounded-full bg-[#2d9d78] pulse-glow" />
-          <span className="tracking-wide uppercase text-[11px]">ALL SYSTEMS LIVE</span>
-        </div>
+        {/* Data source and real sensor state */}
+        <button
+          type="button"
+          onClick={onToggleDataMode}
+          title={dataMode === 'live' ? 'Switch to demo data' : 'Switch to live data'}
+          className="bg-white px-4.5 py-2.5 rounded-full text-xs font-bold text-[#253835] shadow-[0_10px_30px_rgba(40,60,57,0.06)] flex items-center gap-2 border border-[#d4deda]/60 cursor-pointer hover:bg-[#e3e9e6]/50"
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              dataMode === 'demo' || sensorStatus === 'degraded'
+                ? 'bg-[#d49b28]'
+                : sensorStatus === 'healthy'
+                ? 'bg-[#2d9d78]'
+                : sensorStatus === null
+                ? 'bg-[#9cb1ae]'
+                : 'bg-[#d94b4b]'
+            }`}
+          />
+          <span className="tracking-wide uppercase text-[11px]">
+            {dataMode === 'demo' ? 'Demo data' : `Live · sensor ${sensorStatus ?? '...'}`}
+          </span>
+        </button>
 
         {/* API & Database Health Indicator */}
         <button

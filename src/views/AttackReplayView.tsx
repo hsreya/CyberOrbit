@@ -13,6 +13,8 @@ import {
   Clock,
   Activity,
 } from 'lucide-react';
+import { DemoNotice } from '../components/DataNotice';
+import { apiPost } from '../lib/api';
 import { AttackChainGraph } from '../components/AttackChainGraph';
 import type {
   AnomalyEvent,
@@ -25,6 +27,7 @@ import type {
 
 interface AttackReplayViewProps {
   anomalies?: AnomalyEvent[];
+  isDemo: boolean;
   onAnomaliesUpdated?: () => void;
 }
 
@@ -81,6 +84,7 @@ const SAMPLE_WSL_EVE_JSONL = [
 
 export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
   anomalies = [],
+  isDemo,
   onAnomaliesUpdated,
 }) => {
   const [viewMode, setViewMode] = useState<'chains' | 'replay'>('chains');
@@ -101,7 +105,7 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
   const [suricataStatus, setSuricataStatus] = useState<SuricataWatcherStatus | null>(null);
   const [showEveIngest, setShowEveIngest] = useState(false);
   const [eveInput, setEveInput] = useState('');
-  const [eveOrigin, setEveOrigin] = useState<'suricata_eve' | 'simulated'>('suricata_eve');
+  const [eveOrigin, setEveOrigin] = useState<'suricata_eve' | 'simulated'>('simulated');
   const [isIngestingEve, setIsIngestingEve] = useState(false);
   const [eveResultMsg, setEveResultMsg] = useState<string | null>(null);
 
@@ -158,20 +162,16 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
           ? {
               events: anomalies.map((a) => ({
                 ...a,
-                observedAtIso: new Date().toISOString(),
-                sourceType: 'manual',
+                observedAtIso: a.observedAtIso ?? new Date().toISOString(),
+                sourceType: isDemo ? 'simulated' : a.sourceType,
               })),
-              persist: true,
+              persist: !isDemo, // demo alerts must never become stored incidents
             }
           : { persist: true };
 
-      const res = await fetch('/api/attack-chains/correlate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const res = await apiPost('/api/attack-chains/correlate', payload);
       const data = await res.json();
-      setPersistenceStatus(data.persistence || null);
+      setPersistenceStatus(payload.persist ? data.persistence || null : null);
       if (Array.isArray(data.incidents)) {
         setIncidents(data.incidents);
         if (data.incidents.length > 0) {
@@ -193,8 +193,12 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
     setIsIngestingEve(true);
     setEveResultMsg(null);
     try {
-      const res = await fetch('/api/suricata/poll', { method: 'POST' });
+      const res = await apiPost('/api/suricata/poll');
       const data = await res.json();
+      if (!res.ok) {
+        setEveResultMsg(data.error || 'Poll failed.');
+        return;
+      }
       if (data.status) setSuricataStatus(data.status);
       if (data.ingestResult) {
         setEveResultMsg(
@@ -225,16 +229,16 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
     setEveResultMsg(null);
 
     try {
-      const res = await fetch('/api/suricata/eve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          eveJsonLines: eveInput,
-          originType: eveOrigin,
-          correlate: true,
-        }),
+      const res = await apiPost('/api/suricata/eve', {
+        eveJsonLines: eveInput,
+        originType: eveOrigin,
+        correlate: true,
       });
       const data = await res.json();
+      if (!res.ok) {
+        setEveResultMsg(data.error || 'EVE ingestion failed.');
+        return;
+      }
       const firstFail =
         data.persistence?.suricataEvents?.persisted === false
           ? data.persistence.suricataEvents
@@ -308,6 +312,9 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
+      {viewMode === 'replay' && (
+        <DemoNotice>This replay is a scripted example, not a recorded attack.</DemoNotice>
+      )}
       {/* Top Banner + Mode Switcher */}
       <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div>

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { apiPost } from '../lib/api';
 import { FileText, Download, Printer, Sparkles, ShieldCheck, CheckCircle } from 'lucide-react';
 
 export const ReportsView: React.FC = () => {
@@ -11,12 +12,8 @@ export const ReportsView: React.FC = () => {
   const handleGenerateReport = async () => {
     setIsGenerating(true);
     try {
-      const res = await fetch('/api/copilot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: 'Generate a executive summary paragraph for the CISO security report covering traffic throughput, mitigated SYN floods, and WAF rules.',
-        }),
+      const res = await apiPost('/api/copilot', {
+        message: 'Generate a executive summary paragraph for the CISO security report covering traffic throughput, mitigated SYN floods, and WAF rules.',
       });
       const data = await res.json();
       setReportSummary(data.reply || reportSummary);

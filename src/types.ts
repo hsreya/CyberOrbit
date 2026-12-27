@@ -22,6 +22,18 @@ export interface AnomalyEvent {
   geoOrigin: string;
   cveId?: string;
   attackVector?: string;
+  observedAtIso?: string;
+  sourceType?: 'suricata_eve' | 'simulated' | 'manual';
+}
+
+export type DataMode = 'live' | 'demo';
+
+export interface LiveTelemetry {
+  windowMinutes: number;
+  bucketMinutes: number;
+  series: Array<{ start: string; bytes: number; flows: number; alerts: number }>;
+  totals: { bytes: number; flows: number; unreviewedAlerts: number; reviewedAlerts: number };
+  truncated: boolean;
 }
 
 export interface TrafficPoint {
@@ -186,6 +198,7 @@ export interface SuricataWatcherStatus {
   backfillBytes: number;
   initializedOffset: boolean;
   lastHeartbeat: string | null;
+  lastSensorActivityAt: string | null;
   lastIngestAt: string | null;
   bytesOffset: number;
   eventsIngested: number;

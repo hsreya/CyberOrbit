@@ -6,9 +6,11 @@ let envLoaded = false;
 
 export function loadServerEnv() {
   if (envLoaded) return;
+  envLoaded = true;
+  // Tests set this so they can never pick up real credentials.
+  if (process.env.CYBERORBIT_TEST === '1') return;
   dotenv.config({ path: '.env.local' });
   dotenv.config({ path: '.env' });
-  envLoaded = true;
 }
 
 export interface SupabaseClientsInfo {
@@ -19,11 +21,28 @@ export interface SupabaseClientsInfo {
   writeClient: SupabaseClient | null;
 }
 
+let testClients: SupabaseClientsInfo | null = null;
+let cached: { key: string; info: SupabaseClientsInfo } | null = null;
+
+export function setSupabaseClientsForTest(client: SupabaseClient | null) {
+  testClients = client && {
+    configured: true,
+    hasServiceRoleKey: true,
+    url: 'memory://test',
+    readClient: client,
+    writeClient: client,
+  };
+}
+
 export function getSupabaseClients(): SupabaseClientsInfo {
+  if (testClients) return testClients;
   loadServerEnv();
   const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
   const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
   const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+
+  const cacheKey = [url, anonKey, serviceRoleKey].join('|');
+  if (cached?.key === cacheKey) return cached.info;
 
   const validUrl = url.startsWith('http');
   const readKey = serviceRoleKey || anonKey;
@@ -41,13 +60,15 @@ export function getSupabaseClients(): SupabaseClientsInfo {
         })
       : null;
 
-  return {
+  const info: SupabaseClientsInfo = {
     configured: validUrl && readKey.length > 0,
     hasServiceRoleKey: validUrl && serviceRoleKey.length > 0,
     url,
     readClient,
     writeClient,
   };
+  cached = { key: cacheKey, info };
+  return info;
 }
 
 export function missingWriteClientStatus(reason?: string): PersistenceStatus {
