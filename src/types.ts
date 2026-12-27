@@ -218,6 +218,68 @@ export interface SuricataWatcherStatus {
   dbPersistence: PersistenceStatus | null;
 }
 
+export interface IncidentActivity {
+  id: string;
+  incidentId: string;
+  kind: 'status' | 'note' | 'evidence' | 'mitre' | 'merged';
+  /** Typed by the analyst. CyberOrbit has no user accounts, so it is not verified. */
+  actor: string;
+  note: string;
+  details: {
+    from?: string;
+    to?: string;
+    into?: string;
+    outcome?: string;
+    type?: 'observation' | 'hypothesis';
+    mark?: 'supports' | 'not_relevant' | 'unmarked';
+    decision?: 'accepted' | 'rejected';
+    techniqueId?: string;
+    techniqueName?: string;
+    tactic?: string;
+    evidenceIds?: string[];
+  };
+  createdAt: string;
+}
+
+export interface RelatedRecord {
+  id: string;
+  eventType: string;
+  timestamp: string;
+  summary: string;
+}
+
+export interface EvidenceItem {
+  id: string;
+  title: string;
+  observedAt: string;
+  severity: SeverityLevel | null;
+  sourceIp: string;
+  sourcePort: number | null;
+  target: string;
+  targetPort: number | null;
+  proto: string | null;
+  origin: string;
+  signatureId: number | null;
+  summary: string;
+  rawRecord: Record<string, unknown> | null;
+  /** Other Suricata records of the same connection. */
+  related: RelatedRecord[];
+}
+
+export interface Investigation {
+  incidentId: string;
+  status: AttackIncident['status'];
+  evidence: EvidenceItem[];
+  evidenceTotal: number;
+  history: {
+    available: boolean;
+    error?: string;
+    activity: IncidentActivity[];
+    truncated: boolean;
+  };
+  techniques: Array<{ techniqueId: string; techniqueName: string; tactic: string }>;
+}
+
 export type IndicatorType = 'ip' | 'domain';
 export type ThreatProviderId = 'abuseipdb' | 'virustotal' | 'otx';
 /** "not_flagged" and "no_data" never mean "safe". */

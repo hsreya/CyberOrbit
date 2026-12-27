@@ -18,7 +18,30 @@ export class FakeSupabase {
   }
 
   get client(): SupabaseClient {
-    return { from: (table: string) => new Query(this, table) } as unknown as SupabaseClient;
+    return {
+      from: (table: string) => new Query(this, table),
+      rpc: async (name: string, args: Row) => this.rpc(name, args),
+    } as unknown as SupabaseClient;
+  }
+
+  /** Same behaviour as public.change_incident_status in migration 003. */
+  private rpc(name: string, p: Row) {
+    const injected = this.failure?.(name, 'rpc', [p]);
+    if (injected) return { data: null, error: injected };
+    const incident = this.rows('incidents').find((r) => r.id === p.p_incident_id);
+    if (!incident) return { data: { result: 'not_found' }, error: null };
+    if (p.p_expected !== null && p.p_expected !== incident.status) {
+      return { data: { result: 'conflict', status: incident.status }, error: null };
+    }
+    const details = { ...p.p_details, from: incident.status, to: p.p_status };
+    incident.status = p.p_status;
+    this.add('incident_activity', { incident_id: p.p_incident_id, kind: 'status', actor: p.p_actor, note: p.p_note, details });
+    return { data: { result: 'changed', status: p.p_status }, error: null };
+  }
+
+  add(table: string, row: Row) {
+    const n = this.rows(table).length;
+    this.rows(table).push({ id: `row-${n}`, note: '', created_at: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(), ...structuredClone(row) });
   }
 }
 
@@ -49,6 +72,7 @@ class Query {
     this.options = options;
     return this;
   }
+  insert(rows: Row | Row[]) { this.op = 'insert'; this.payload = Array.isArray(rows) ? rows : [rows]; return this; }
   update(values: Row) { this.op = 'update'; this.payload = [values]; return this; }
 
   then(resolve: (value: unknown) => unknown) {
@@ -61,6 +85,10 @@ class Query {
     if (injected) return fail(injected);
     const rows = this.db.rows(this.table);
 
+    if (this.op === 'insert') {
+      this.payload.forEach((row) => this.db.add(this.table, row));
+      return { data: null, count: null, error: null };
+    }
     if (this.op === 'upsert') {
       const key = this.options.onConflict || 'id';
       if (!this.options.ignoreDuplicates && new Set(this.payload.map((r) => r[key])).size < this.payload.length) {

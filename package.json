@@ -11,7 +11,7 @@
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx scripts/test-phase1.ts && tsx scripts/test-collector.ts && tsx scripts/test-incidents.ts && tsx scripts/test-threat-intel.ts",
+    "test": "tsx scripts/test-phase1.ts && tsx scripts/test-collector.ts && tsx scripts/test-incidents.ts && tsx scripts/test-threat-intel.ts && tsx scripts/test-behavior.ts && tsx scripts/test-investigation.ts",
     "test:db": "tsx scripts/test-supabase.ts"
   },
   "dependencies": {

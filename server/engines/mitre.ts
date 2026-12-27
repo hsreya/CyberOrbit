@@ -54,6 +54,51 @@ function isPrivateIp(ip: string): boolean {
 
 type Technique = Pick<MitreMapping, 'techniqueId' | 'techniqueName' | 'tactic'>;
 
+/** Techniques an analyst can choose: those that show up in network traffic. Taken from the tags in the installed Suricata rules, plus T1110 and T1595. */
+export const TECHNIQUES: Technique[] = [
+  ['T1001', 'Data Obfuscation', 'Command and Control'],
+  ['T1005', 'Data from Local System', 'Collection'],
+  ['T1018', 'Remote System Discovery', 'Discovery'],
+  ['T1021', 'Remote Services', 'Lateral Movement'],
+  ['T1027', 'Obfuscated Files or Information', 'Defense Evasion'],
+  ['T1036', 'Masquerading', 'Defense Evasion'],
+  ['T1040', 'Network Sniffing', 'Credential Access'],
+  ['T1041', 'Exfiltration Over C2 Channel', 'Exfiltration'],
+  ['T1046', 'Network Service Discovery', 'Discovery'],
+  ['T1048', 'Exfiltration Over Alternative Protocol', 'Exfiltration'],
+  ['T1049', 'System Network Connections Discovery', 'Discovery'],
+  ['T1059', 'Command and Scripting Interpreter', 'Execution'],
+  ['T1071', 'Application Layer Protocol', 'Command and Control'],
+  ['T1078', 'Valid Accounts', 'Initial Access'],
+  ['T1082', 'System Information Discovery', 'Discovery'],
+  ['T1083', 'File and Directory Discovery', 'Discovery'],
+  ['T1090', 'Proxy', 'Command and Control'],
+  ['T1095', 'Non-Application Layer Protocol', 'Command and Control'],
+  ['T1102', 'Web Service', 'Command and Control'],
+  ['T1105', 'Ingress Tool Transfer', 'Command and Control'],
+  ['T1110', 'Brute Force', 'Credential Access'],
+  ['T1114', 'Email Collection', 'Collection'],
+  ['T1189', 'Drive-by Compromise', 'Initial Access'],
+  ['T1190', 'Exploit Public-Facing Application', 'Initial Access'],
+  ['T1203', 'Exploitation for Client Execution', 'Execution'],
+  ['T1205', 'Traffic Signaling', 'Command and Control'],
+  ['T1210', 'Exploitation of Remote Services', 'Lateral Movement'],
+  ['T1219', 'Remote Access Software', 'Command and Control'],
+  ['T1486', 'Data Encrypted for Impact', 'Impact'],
+  ['T1496', 'Resource Hijacking', 'Impact'],
+  ['T1498', 'Network Denial of Service', 'Impact'],
+  ['T1505', 'Server Software Component', 'Persistence'],
+  ['T1552', 'Unsecured Credentials', 'Credential Access'],
+  ['T1566', 'Phishing', 'Initial Access'],
+  ['T1567', 'Exfiltration Over Web Service', 'Exfiltration'],
+  ['T1568', 'Dynamic Resolution', 'Command and Control'],
+  ['T1570', 'Lateral Tool Transfer', 'Lateral Movement'],
+  ['T1572', 'Protocol Tunneling', 'Command and Control'],
+  ['T1573', 'Encrypted Channel', 'Command and Control'],
+  ['T1590', 'Gather Victim Network Information', 'Reconnaissance'],
+  ['T1595', 'Active Scanning', 'Reconnaissance'],
+].map(([techniqueId, techniqueName, tactic]) => ({ techniqueId, techniqueName, tactic }));
+
 // Whole phrases only. A phrase belongs here only if it names the behaviour itself.
 const PHRASES: Array<{ pattern: RegExp; technique: (ev: CorrelatableEvent) => Technique }> = [
   {

@@ -14,6 +14,7 @@ import {
   Activity,
 } from 'lucide-react';
 import { DemoNotice } from '../components/DataNotice';
+import { InvestigationPanel } from '../components/InvestigationPanel';
 import { ReputationCheck } from '../components/ReputationCheck';
 import { apiPost } from '../lib/api';
 import { AttackChainGraph } from '../components/AttackChainGraph';
@@ -110,8 +111,6 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
   const [isIngestingEve, setIsIngestingEve] = useState(false);
   const [eveResultMsg, setEveResultMsg] = useState<string | null>(null);
 
-  const [statusError, setStatusError] = useState<string | null>(null);
-
   const selectedIncident =
     incidents.find((inc) => inc.id === selectedIncidentId) || incidents[0] || null;
 
@@ -190,21 +189,6 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
       });
     } finally {
       setIsCorrelating(false);
-    }
-  };
-
-  const handleSetStatus = async (id: string, status: AttackIncident['status']) => {
-    setStatusError(null);
-    try {
-      const res = await apiPost(`/api/incidents/${encodeURIComponent(id)}/status`, { status });
-      if (res.ok) {
-        setIncidents((prev) => prev.map((inc) => (inc.id === id ? { ...inc, status } : inc)));
-        return;
-      }
-      const data = await res.json();
-      setStatusError(data.error || data.persistence?.error || 'The status was not saved.');
-    } catch {
-      setStatusError('The status was not saved: server not reachable.');
     }
   };
 
@@ -647,26 +631,12 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
                       </div>
 
                       <div className="flex gap-2 text-xs">
-                        <label className="bg-[#f0f5f3] px-3 py-2 rounded-xl border border-[#d4deda] text-center">
+                        <div className="bg-[#f0f5f3] px-3 py-2 rounded-xl border border-[#d4deda] text-center">
                           <span className="text-[9px] font-bold text-[#6c8582] uppercase block">
                             Status
                           </span>
-                          <select
-                            value={selectedIncident.status}
-                            disabled={isDemo}
-                            onChange={(e) =>
-                              handleSetStatus(
-                                selectedIncident.id,
-                                e.target.value as AttackIncident['status']
-                              )
-                            }
-                            className="bg-transparent border-none font-bold text-[#334d4a]"
-                          >
-                            {['OPEN', 'INVESTIGATING', 'CONTAINED', 'RESOLVED'].map((s) => (
-                              <option key={s}>{s}</option>
-                            ))}
-                          </select>
-                        </label>
+                          <b className="text-[#334d4a]">{selectedIncident.status}</b>
+                        </div>
                         <div className="bg-[#f0f5f3] px-3 py-2 rounded-xl border border-[#d4deda] text-center">
                           <span className="text-[9px] font-bold text-[#6c8582] uppercase block">
                             Correlation
@@ -682,18 +652,13 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
                           <b className="font-mono-code text-[#2d9d78]">
                             {selectedIncident.mlConfidence !== null
                               ? `${selectedIncident.mlConfidence}%`
-                              : 'Rule-Based'}
+                              : 'Not scored'}
                           </b>
                         </div>
                       </div>
                     </div>
 
-                    {statusError && (
-                      <p role="alert" className="text-xs font-bold text-[#d94b4b] mt-0">
-                        {statusError}
-                      </p>
-                    )}
-
+                    {isDemo && (
                     <div className="text-[11px] text-[#253835] mb-3">
                       <b>MITRE ATT&CK:</b>{' '}
                       {selectedIncident.mitreTechniques.length === 0
@@ -712,6 +677,7 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
                         ))}
                       </ul>
                     </div>
+                    )}
 
                     {!isDemo && selectedIncident.originType !== 'simulated' && (
                       <div className="text-[11px] text-[#253835] mb-3">
@@ -817,6 +783,20 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
                       )}
                     </div>
                   </div>
+
+                  {isDemo ? (
+                    <p className="text-xs text-[#6c8582] m-0">
+                      Notes, status changes and history are available for live incidents only.
+                    </p>
+                  ) : (
+                    <InvestigationPanel
+                      key={selectedIncident.id}
+                      incident={selectedIncident}
+                      onStatusChanged={(id, status) =>
+                        setIncidents((prev) => prev.map((inc) => (inc.id === id ? { ...inc, status } : inc)))
+                      }
+                    />
+                  )}
 
                   {/* Chronological Incident Timeline */}
                   <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm">

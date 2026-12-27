@@ -151,7 +151,11 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | :--- | :--- | :--- |
 | `/api/telemetry/live` | `GET` | Last hour of stored Suricata traffic, alert counts and sensor health |
 | `/api/attack-chains` | `GET` | Stored incidents with their timeline, graph and MITRE evidence |
-| `/api/incidents/:id/status` | `POST` | Records an analyst's status for an incident |
+| `/api/incidents/:id/investigation` | `GET` | Evidence with raw Suricata records, notes and history. Needs the access token |
+| `/api/incidents/:id/status` | `POST` | Changes the status and records who did it and why |
+| `/api/incidents/:id/notes` | `POST` | Adds an observation (must cite alerts) or a hypothesis |
+| `/api/incidents/:id/evidence` | `POST` | Marks an alert as key evidence or not relevant |
+| `/api/incidents/:id/techniques` | `POST` | Accepts, adds or rejects a MITRE technique |
 | `/api/threat-intel/status` | `GET` | Which reputation sources are set up |
 | `/api/threat-intel/indicators` | `GET` | Public addresses and domains in stored Suricata records, with saved answers |
 | `/api/threat-intel/lookup` | `POST` | Checks one public IP or domain with AbuseIPDB, VirusTotal and OTX |
@@ -163,6 +167,15 @@ Open your browser at `http://localhost:3000` to interact with the command center
 ---
 
 All `POST` endpoints require `Authorization: Bearer <CYBERORBIT_API_TOKEN>`.
+
+Investigation notes and history need `supabase/migrations/003_incident_investigation.sql`. History can only be added to, never edited or deleted. Analyst names are typed in, not verified, because everyone shares one access token.
+
+---
+
+## 🧠 Behavior Model
+
+Marks unusual connection patterns, such as port sweeps and floods, separately from Suricata's alerts.
+It does not detect quiet attacks such as botnet traffic. Test results and limits: [ml/README.md](ml/README.md).
 
 ---
 
