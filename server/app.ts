@@ -21,9 +21,15 @@ import {
 import {
   anomalyRowToEvent,
   correlateIntoIncidents,
-  INCIDENT_STATUSES,
-  setIncidentStatus,
 } from './engines/incidentStore.ts';
+import {
+  addNote,
+  changeStatus,
+  decideTechnique,
+  getInvestigation,
+  InvestigationError,
+  markEvidence,
+} from './engines/investigation.ts';
 import { parseIndicator } from './engines/indicator.ts';
 import { getLiveTelemetry } from './engines/telemetry.ts';
 import {
@@ -31,7 +37,7 @@ import {
   listObservedIndicators,
   lookupIndicator,
 } from './engines/threatIntel.ts';
-import { requireWriteToken } from './security.ts';
+import { requireToken, requireWriteToken } from './security.ts';
 import type { CorrelatableEvent } from './types.ts';
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -468,19 +474,31 @@ Provide a structured analysis including:
     res.json(result);
   });
 
-  router.post('/incidents/:id/status', async (req, res) => {
-    const { id } = req.params;
-    const { status } = req.body || {};
-    if (!INCIDENT_STATUSES.includes(status)) {
-      return res
-        .status(400)
-        .json({ error: `Invalid status. Expected one of ${INCIDENT_STATUSES.join(', ')}` });
-    }
-    const { found, persistence } = await setIncidentStatus(id, status);
-    if (!persistence.persisted) return res.status(503).json({ persistence });
-    if (!found) return res.status(404).json({ error: `Incident ${id} was not found.` });
-    res.json({ id, status, persistence });
-  });
+  // --- Phase 5: Investigation. Notes and raw records are sensitive, so reading needs the token too. ---
+
+  /** Runs an investigation action and turns expected problems into a clear answer. */
+  const investigate =
+    (action: (id: string, body: Record<string, unknown>) => Promise<unknown>) =>
+    async (req: express.Request, res: express.Response) => {
+      try {
+        res.json((await action(req.params.id, req.body || {})) ?? { saved: true });
+      } catch (err) {
+        if (err instanceof InvestigationError) {
+          return res.status(err.http).json({ error: err.message, ...err.extra });
+        }
+        console.error('[investigation]', err);
+        res.status(500).json({ error: 'The request failed. See the server log.' });
+      }
+    };
+
+  router.get('/incidents/:id/investigation', requireToken, investigate((id) => getInvestigation(id)));
+  router.post('/incidents/:id/notes', investigate(addNote));
+  router.post('/incidents/:id/evidence', investigate(markEvidence));
+  router.post('/incidents/:id/techniques', investigate(decideTechnique));
+  router.post(
+    '/incidents/:id/status',
+    investigate(async (id, body) => ({ id, ...(await changeStatus(id, body)) }))
+  );
 
   router.post('/attack-chains/correlate', async (req, res) => {
     const { events, persist = true } = req.body || {};

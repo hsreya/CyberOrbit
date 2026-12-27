@@ -1,9 +1,24 @@
 const TOKEN_KEY = 'cyberorbit-access-token';
 export const ACCESS_REQUIRED_EVENT = 'cyberorbit:access-required';
+export const TOKEN_SAVED_EVENT = 'cyberorbit:token-saved';
 
 /** Kept for this browser tab only. Never bundled, never written to localStorage. */
 export function saveAccessToken(token: string) {
   sessionStorage.setItem(TOKEN_KEY, token.trim());
+  window.dispatchEvent(new Event(TOKEN_SAVED_EVENT));
+}
+
+/** Opens the token dialog. */
+export function requestAccessToken() {
+  window.dispatchEvent(
+    new CustomEvent(ACCESS_REQUIRED_EVENT, { detail: { code: 'UNAUTHORIZED', error: '' } })
+  );
+}
+
+/** GET with the access token. Never opens the token dialog, because it runs without a click. */
+export function apiGet(path: string): Promise<Response> {
+  const token = sessionStorage.getItem(TOKEN_KEY);
+  return fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
 }
 
 /** POST with the analyst's access token. Asks for the token when the server refuses it. */

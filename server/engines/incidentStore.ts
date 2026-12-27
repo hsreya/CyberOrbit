@@ -230,6 +230,15 @@ async function correlate(newEvents: CorrelatableEvent[]): Promise<CorrelationRes
     // 6. The merged incident now owns the evidence. Close the others with a pointer to it.
     for (const inc of touched) {
       for (const id of absorbed.get(inc.id) || []) {
+        // Recorded first, so notes on the closed incident stay reachable from the one that remains.
+        const { error: logError } = await db.from('incident_activity').insert([
+          { incident_id: inc.id, kind: 'merged', actor: 'CyberOrbit', details: { from: id } },
+          { incident_id: id, kind: 'merged', actor: 'CyberOrbit', details: { into: inc.id } },
+        ]);
+        // The history table is optional until its migration has been run.
+        if (logError && !['PGRST205', '42P01'].includes(logError.code)) {
+          throw new StoreError(formatSupabaseError(logError, `Failed to record the merge of ${id}`));
+        }
         const moved = await db
           .from('incident_relationships')
           .update({ incident_id: inc.id })

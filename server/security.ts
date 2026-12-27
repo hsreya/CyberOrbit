@@ -8,13 +8,17 @@ function sha256(value: string): Buffer {
   return crypto.createHash('sha256').update(value).digest();
 }
 
-/**
- * Requires "Authorization: Bearer <CYBERORBIT_API_TOKEN>" on every state-changing request.
- * Fails closed: without a configured token, writes are refused rather than left open.
- */
+/** Requires the token on every state-changing request. */
 export function requireWriteToken(req: Request, res: Response, next: NextFunction) {
   if (READ_METHODS.has(req.method)) return next();
+  requireToken(req, res, next);
+}
 
+/**
+ * Requires "Authorization: Bearer <CYBERORBIT_API_TOKEN>". Use directly on reads that show sensitive data.
+ * Fails closed: without a configured token, requests are refused rather than left open.
+ */
+export function requireToken(req: Request, res: Response, next: NextFunction) {
   const expected = (process.env.CYBERORBIT_API_TOKEN || '').trim();
   if (expected.length < MIN_TOKEN_LENGTH) {
     return res.status(503).json({
