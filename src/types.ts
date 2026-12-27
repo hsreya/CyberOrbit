@@ -281,7 +281,7 @@ export interface Investigation {
   techniques: Array<{ techniqueId: string; techniqueName: string; tactic: string }>;
 }
 
-export type SelfTestDetector = 'suricata' | 'behavior_model';
+export type SelfTestDetector = 'suricata' | 'behavior_model' | 'check_in_timing';
 
 export interface SelfTestHit {
   detector: SelfTestDetector;

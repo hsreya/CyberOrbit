@@ -14,5 +14,5 @@ echo "#version $(suricata -V | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)"
 echo "#rules $(grep -cE '^(alert|drop|reject)' "$rules")"
 grep -E '^(alert|drop|reject)' "$rules" | grep -oE 'mitre_technique_id T[0-9]{4}' | sort | uniq -c \
   | awk '{print "#technique " $3 " " $1}'
-grep -E '"event_type":"(alert|flow)"' "$work/eve.json"
+grep -E '"event_type":"(alert|flow|http|tls|dns)"' "$work/eve.json"
 echo "#end"

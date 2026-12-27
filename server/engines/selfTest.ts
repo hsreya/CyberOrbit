@@ -11,6 +11,7 @@ import type {
   SelfTestScenarioResult,
   SelfTestStatus,
 } from '../types.ts';
+import { createBeaconDetector } from './beaconDetector.ts';
 import { createBehaviorDetector } from './behaviorDetector.ts';
 import { mapEventToMitre, TECHNIQUES } from './mitre.ts';
 import { normalizeSuricataEveRecord, suricataEventToCorrelatableAnomaly } from './suricataIngestor.ts';
@@ -117,31 +118,40 @@ export function evaluate(records: Array<Record<string, unknown>>, recording: Rec
       }
     };
 
-    const flows: Array<{ at: number; ev: NormalizedSuricataEvent }> = [];
+    const queue: Array<{ at: number; ev: NormalizedSuricataEvent }> = [];
     for (const ev of events) {
       if (ev.eventType === 'flow') {
         const start = Date.parse(String((ev.rawEve.flow as Record<string, unknown>)?.start)) / 1000;
-        if (inSlot(start)) flows.push({ at: flowLoggedAt(ev), ev });
+        if (inSlot(start)) queue.push({ at: flowLoggedAt(ev), ev });
         continue;
       }
       const at = Date.parse(ev.eventTimestamp) / 1000;
       if (!inSlot(at)) continue;
+      if (['http', 'tls', 'dns'].includes(ev.eventType)) {
+        queue.push({ at, ev });
+        continue;
+      }
       const alert = suricataEventToCorrelatableAnomaly(ev);
       if (alert && !isProtocolNote(alert)) add('suricata', alert, alert.event, at);
     }
 
     const raised = new Set<string>(); // the live system stores each of these alerts once
-    // The behavior model sees connections in the order and rhythm of the live collector.
-    const detect = createBehaviorDetector();
-    flows.sort((a, b) => a.at - b.at);
-    for (let i = 0; i < flows.length; ) {
-      const readAt = flows[i].at + POLL_S;
+    // CyberOrbit's own detectors see records in the order and rhythm of the live collector.
+    const detectors = [
+      ['behavior_model', createBehaviorDetector()],
+      ['check_in_timing', createBeaconDetector()],
+    ] as const;
+    queue.sort((a, b) => a.at - b.at);
+    for (let i = 0; i < queue.length; ) {
+      const readAt = queue[i].at + POLL_S;
       const batch: NormalizedSuricataEvent[] = [];
-      while (i < flows.length && flows[i].at < readAt) batch.push(flows[i++].ev);
-      for (const alert of detect(batch)) {
-        if (raised.has(alert.id)) continue;
-        raised.add(alert.id);
-        add('behavior_model', alert, alert.event, readAt);
+      while (i < queue.length && queue[i].at < readAt) batch.push(queue[i++].ev);
+      for (const [detector, detect] of detectors) {
+        for (const alert of detect(batch)) {
+          if (raised.has(alert.id)) continue;
+          raised.add(alert.id);
+          add(detector, alert, alert.event, readAt);
+        }
       }
     }
 

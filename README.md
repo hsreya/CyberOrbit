@@ -181,9 +181,17 @@ It does not detect quiet attacks such as botnet traffic. Test results and limits
 
 ---
 
+## 📡 Check-in Detector
+
+Infected computers often call their controller at a steady pace. CyberOrbit raises a "Possible beaconing" alert when a
+computer contacts the same outside address 11 times at steady gaps and no name was ever seen for that address.
+It is a timing rule, not AI. Measurements and limits are in [`ml/README.md`](ml/README.md#check-in-detector).
+
+---
+
 ## 🎯 Detection Test
 
-Replays five attacks and some normal traffic through the installed Suricata rules and the behavior model, in a
+Replays five attacks and some normal traffic through the installed Suricata rules and CyberOrbit's own detectors, in a
 temporary folder in WSL. Nothing is sent over the network and nothing is written to Supabase. The latest result is
 kept in `data/self-test.json` on this computer. It needs `SURICATA_WSL_DISTRO` and does not run on Vercel or Render.
 

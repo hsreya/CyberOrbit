@@ -21,7 +21,7 @@ const STATE: Record<CoverageState, { label: string; meaning: string; style: stri
   blind: { label: 'Blind spot', meaning: 'No tagged rule and no test.', style: 'bg-white border-[#6c8582] border-dashed text-[#253835]' },
 };
 
-const DETECTOR = { suricata: 'Suricata', behavior_model: 'Behavior model' };
+const DETECTOR = { suricata: 'Suricata', behavior_model: 'Behavior model', check_in_timing: 'Check-in timing' };
 
 function duration(seconds: number): string {
   if (seconds < 100) return `${Math.round(seconds)} seconds`;
@@ -58,14 +58,14 @@ const Scenario: React.FC<{ s: SelfTestScenarioResult }> = ({ s }) => (
       {s.outcome === 'caught' && <span>first alert {timing(s.hits[0].seconds)}</span>}
     </div>
     <p className="my-2">{s.description}</p>
-    {/* The behavior model is always shown: it is the second, independent detector. */}
-    <Hits hits={s.hits.filter((h, i) => i < SHOWN_HITS || h.detector === 'behavior_model')} />
-    {s.hits.filter((h, i) => i >= SHOWN_HITS && h.detector !== 'behavior_model').length > 0 && (
+    {/* CyberOrbit's own detectors are always shown: they work independently of Suricata's rules. */}
+    <Hits hits={s.hits.filter((h, i) => i < SHOWN_HITS || h.detector !== 'suricata')} />
+    {s.hits.filter((h, i) => i >= SHOWN_HITS && h.detector === 'suricata').length > 0 && (
       <details className="mt-1">
         <summary className="cursor-pointer font-bold">
-          {s.hits.filter((h, i) => i >= SHOWN_HITS && h.detector !== 'behavior_model').length} more alerts
+          {s.hits.filter((h, i) => i >= SHOWN_HITS && h.detector === 'suricata').length} more alerts
         </summary>
-        <Hits hits={s.hits.filter((h, i) => i >= SHOWN_HITS && h.detector !== 'behavior_model')} />
+        <Hits hits={s.hits.filter((h, i) => i >= SHOWN_HITS && h.detector === 'suricata')} />
       </details>
     )}
     {s.outcome === 'caught' && !s.named && (
@@ -181,8 +181,8 @@ export const DetectionTestView: React.FC = () => {
               <Radar className="w-5 h-5 text-[#d49b28]" /> Can we catch it?
             </h2>
             <p className="mt-3 mb-0">
-              Replays recorded attacks through your installed Suricata rules and the behavior model. Nothing is sent
-              over your network, and the results stay out of your real alerts.
+              Replays recorded attacks through your installed Suricata rules and CyberOrbit&apos;s own detectors. Nothing is
+              sent over your network, and the results stay out of your real alerts.
             </p>
           </div>
           {!needsToken && (
@@ -234,7 +234,7 @@ export const DetectionTestView: React.FC = () => {
             </ul>
             <p className="mt-4 mb-0 text-[#5a716e]">
               This checks one example of each attack, so "caught" does not mean every version would be. Times are
-              measured inside the recording. The behavior model&apos;s times include Suricata&apos;s wait before it logs a
+              measured inside the recording. Times for CyberOrbit&apos;s own detectors include Suricata&apos;s wait before it logs a
               finished connection. Suricata&apos;s notes about odd packets are not counted, because normal traffic causes
               them too.
             </p>

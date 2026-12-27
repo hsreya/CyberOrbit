@@ -14,6 +14,7 @@ const OUTCOMES: Record<string, string> = {
 const ORIGINS: Record<string, string> = {
   suricata_eve: 'Suricata alert',
   behavior_model: 'Behavior model',
+  check_in_timing: 'Check-in timing',
   simulated: 'Simulated',
   manual: 'Entered by hand',
 };
@@ -366,7 +367,7 @@ export const InvestigationPanel: React.FC<Props> = ({ incident, onStatusChanged 
                         </pre>
                       ) : (
                         <p className="mb-0">
-                          {e.origin === 'behavior_model'
+                          {e.origin === 'behavior_model' || e.origin === 'check_in_timing'
                             ? 'This alert summarizes many connections, so it has no single Suricata record.'
                             : 'No original Suricata record is stored for this alert.'}
                         </p>

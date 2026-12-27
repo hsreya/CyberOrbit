@@ -48,7 +48,7 @@ export function mitreFromRuleMetadata(rawEve: Record<string, unknown> | undefine
   };
 }
 
-function isPrivateIp(ip: string): boolean {
+export function isPrivateIp(ip: string): boolean {
   return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|f[cd][0-9a-f]{2}:|fe80:)/i.test(ip);
 }
 
