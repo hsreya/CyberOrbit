@@ -166,6 +166,13 @@ All `POST` endpoints require `Authorization: Bearer <CYBERORBIT_API_TOKEN>`.
 
 ---
 
+## 🧠 Behavior Model
+
+Marks unusual connection patterns, such as port sweeps and floods, separately from Suricata's alerts.
+It does not detect quiet attacks such as botnet traffic. Test results and limits: [ml/README.md](ml/README.md).
+
+---
+
 ## 📄 License
 
 This project is licensed under the [MIT License](LICENSE).

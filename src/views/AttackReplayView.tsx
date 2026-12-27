@@ -682,7 +682,7 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
                           <b className="font-mono-code text-[#2d9d78]">
                             {selectedIncident.mlConfidence !== null
                               ? `${selectedIncident.mlConfidence}%`
-                              : 'Rule-Based'}
+                              : 'Not scored'}
                           </b>
                         </div>
                       </div>

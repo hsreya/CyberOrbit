@@ -226,6 +226,11 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                       <small className="text-[#6c8582] text-[10px] block">
                         {item.attackVector || 'Not specified'}
                       </small>
+                      {item.id.startsWith('beh-') && (
+                        <small className="text-[#253835] text-[11px] block max-w-sm mt-1">
+                          {item.payloadSnippet}
+                        </small>
+                      )}
                     </td>
                     <td className="py-3.5 px-3 font-mono-code font-bold text-[#334d4a]">
                       {item.ip}
