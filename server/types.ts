@@ -151,7 +151,7 @@ export interface AttackIncident {
 export interface IncidentActivity {
   id: string;
   incidentId: string;
-  kind: 'status' | 'note' | 'evidence' | 'mitre' | 'merged';
+  kind: 'status' | 'note' | 'evidence' | 'mitre' | 'merged' | 'response';
   /** Typed by the analyst. CyberOrbit has no user accounts, so it is not verified. */
   actor: string;
   note: string;
@@ -162,7 +162,14 @@ export interface IncidentActivity {
     outcome?: string;
     type?: 'observation' | 'hypothesis';
     mark?: 'supports' | 'not_relevant' | 'unmarked';
-    decision?: 'accepted' | 'rejected';
+    /** 'accepted' and 'rejected' are for techniques, the others for response actions. */
+    decision?: 'accepted' | 'rejected' | 'approved' | 'declined' | 'ended' | 'done';
+    action?: ResponseAction;
+    target?: string;
+    title?: string;
+    simulated?: boolean;
+    minutes?: number;
+    until?: string;
     techniqueId?: string;
     techniqueName?: string;
     tactic?: string;
@@ -208,6 +215,46 @@ export interface Investigation {
     truncated: boolean;
   };
   techniques: Array<{ techniqueId: string; techniqueName: string; tactic: string }>;
+}
+
+export type ResponseAction = 'block_address' | 'isolate_computer' | 'manual_step';
+
+/** Connections of one address in the stored records. */
+export interface ResponseImpact {
+  from: string;
+  to: string;
+  connections: number;
+  peers: Array<{ address: string; connections: number }>;
+  peerCount: number;
+  /** The peers come from the newest connections only. */
+  partial: boolean;
+}
+
+export interface ResponseSuggestion {
+  key: string;
+  action: ResponseAction;
+  target: string;
+  title: string;
+  why: string;
+  evidenceIds: string[];
+  state: 'suggested' | 'active' | 'expired' | 'ended' | 'declined' | 'done';
+  /** Network actions are only simulated. Manual steps are done by a person. */
+  simulated: boolean;
+  refused?: string;
+  decision: { actor: string; at: string; note: string; until: string | null } | null;
+  /** What it would have stopped in the past seven days. */
+  impact: ResponseImpact | null;
+  /** What it would have stopped since it was approved. */
+  soFar: ResponseImpact | null;
+  warnings: string[];
+  commands: { where: string; run: string; undo: string } | null;
+}
+
+export interface ResponsePlan {
+  incidentId: string;
+  suggestions: ResponseSuggestion[];
+  reason: string | null;
+  durationsMinutes: number[];
 }
 
 export type SelfTestDetector = 'suricata' | 'behavior_model' | 'check_in_timing';

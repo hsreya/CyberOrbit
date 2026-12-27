@@ -1,3 +1,4 @@
+import net from 'node:net';
 import type { CorrelatableEvent, MitreMapping } from '../types.ts';
 
 /** Rough attack order, used only to judge whether one event could lead to another. */
@@ -50,6 +51,11 @@ export function mitreFromRuleMetadata(rawEve: Record<string, unknown> | undefine
 
 export function isPrivateIp(ip: string): boolean {
   return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|f[cd][0-9a-f]{2}:|fe80:)/i.test(ip);
+}
+
+/** An address on the internet: not ours, not local, not multicast. */
+export function isPublicIp(ip: string): boolean {
+  return net.isIP(ip) !== 0 && !isPrivateIp(ip) && !/^(0\.|127\.|169\.254\.|22[4-9]\.|2[345]\d\.|::1?$|ff)/i.test(ip);
 }
 
 type Technique = Pick<MitreMapping, 'techniqueId' | 'techniqueName' | 'tactic'>;

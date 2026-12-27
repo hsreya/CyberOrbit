@@ -31,6 +31,7 @@ import {
   markEvidence,
 } from './engines/investigation.ts';
 import { parseIndicator } from './engines/indicator.ts';
+import { decideResponse, getResponsePlan } from './engines/response.ts';
 import { getSelfTestStatus, startSelfTest } from './engines/selfTest.ts';
 import { getLiveTelemetry } from './engines/telemetry.ts';
 import {
@@ -500,6 +501,10 @@ Provide a structured analysis including:
     '/incidents/:id/status',
     investigate(async (id, body) => ({ id, ...(await changeStatus(id, body)) }))
   );
+
+  // --- Phase 7: Guided response. Decisions are recorded, network actions are only simulated. ---
+  router.get('/incidents/:id/response', requireToken, investigate((id) => getResponsePlan(id)));
+  router.post('/incidents/:id/response', investigate(decideResponse));
 
   // Coverage shows what an attacker could do unseen, so reading it needs the token too.
   router.get('/self-test', requireToken, async (_req, res) => {

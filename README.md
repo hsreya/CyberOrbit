@@ -151,6 +151,8 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | :--- | :--- | :--- |
 | `/api/telemetry/live` | `GET` | Last hour of stored Suricata traffic, alert counts and sensor health |
 | `/api/attack-chains` | `GET` | Stored incidents with their timeline, graph and MITRE evidence |
+| `/api/incidents/:id/response` | `GET` | Suggested actions and their simulated effect. Needs the access token |
+| `/api/incidents/:id/response` | `POST` | Approve, decline or end an action, or mark a manual step as done |
 | `/api/incidents/:id/investigation` | `GET` | Evidence with raw Suricata records, notes and history. Needs the access token |
 | `/api/incidents/:id/status` | `POST` | Changes the status and records who did it and why |
 | `/api/incidents/:id/notes` | `POST` | Adds an observation (must cite alerts) or a hypothesis |
@@ -169,6 +171,8 @@ Open your browser at `http://localhost:3000` to interact with the command center
 ---
 
 All `POST` endpoints require `Authorization: Bearer <CYBERORBIT_API_TOKEN>`.
+
+Response decisions need `supabase/migrations/004_response_actions.sql`. CyberOrbit suggests blocking outside addresses, isolating your own computers and manual steps, based on the evidence of the incident. Blocking and isolating are **simulated**: the server has no code that changes a firewall or a computer. It shows which recorded connections the action would have stopped. Set `RESPONSE_PROTECTED_IPS` for addresses that must never be approved.
 
 Investigation notes and history need `supabase/migrations/003_incident_investigation.sql`. History can only be added to, never edited or deleted. Analyst names are typed in, not verified, because everyone shares one access token.
 

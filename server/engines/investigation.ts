@@ -33,7 +33,7 @@ function isNotInstalled(error: { code?: string } | null | undefined): boolean {
   return ['PGRST205', '42P01', 'PGRST202', '42883'].includes(error?.code || '');
 }
 
-function failure(error: { code?: string; message?: string }, context: string): InvestigationError {
+export function failure(error: { code?: string; message?: string }, context: string): InvestigationError {
   if (isNotInstalled(error)) {
     return new InvestigationError(503, `Investigation history is not set up yet. Run ${MIGRATION} in the Supabase SQL Editor.`);
   }
@@ -41,20 +41,20 @@ function failure(error: { code?: string; message?: string }, context: string): I
   return new InvestigationError(503, persistence.error!, { persistence });
 }
 
-function database() {
+export function database() {
   const { writeClient } = getSupabaseClients();
   if (!writeClient) throw new InvestigationError(503, missingWriteClientStatus().error!);
   return writeClient;
 }
 
-function text(value: unknown, name: string, max: number, required = true): string {
+export function text(value: unknown, name: string, max: number, required = true): string {
   const out = typeof value === 'string' ? value.trim() : '';
   if (required && !out) throw new InvestigationError(400, `${name} is required.`);
   if (out.length > max) throw new InvestigationError(400, `${name} is too long (limit ${max} characters).`);
   return out;
 }
 
-async function requireIncident(id: string): Promise<Row> {
+export async function requireIncident(id: string): Promise<Row> {
   const { data, error } = await database().from('incidents').select('*').eq('id', id).maybeSingle();
   if (error) throw failure(error, 'Failed to load the incident');
   if (!data) throw new InvestigationError(404, `Incident ${id} was not found.`);

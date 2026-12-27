@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ClipboardList, Loader2 } from 'lucide-react';
 import { apiGet, apiPost, requestAccessToken, TOKEN_SAVED_EVENT } from '../lib/api';
+import { ResponseSection } from './ResponseSection';
 import type { AttackIncident, EvidenceItem, IncidentActivity, Investigation } from '../types';
 
 const NAME_KEY = 'cyberorbit-analyst-name';
@@ -48,6 +49,10 @@ function describe(a: IncidentActivity): string {
         : 'Removed the mark from an alert';
     case 'mitre':
       return `${d.decision === 'accepted' ? 'Accepted' : 'Rejected'} ${d.techniqueId} ${d.techniqueName}`;
+    case 'response': {
+      const words = { approved: 'Approved', declined: 'Declined', ended: 'Ended', done: 'Done' } as Record<string, string>;
+      return `${words[d.decision ?? ''] ?? 'Response'}: ${d.title}${d.simulated ? ' (simulation)' : ''}`;
+    }
     case 'merged':
       return d.from ? `Incident ${d.from} was merged into this one` : `Merged into ${d.into}`;
   }
@@ -485,6 +490,8 @@ export const InvestigationPanel: React.FC<Props> = ({ incident, onStatusChanged 
               </button>
             </div>
           </form>
+
+          {ready && <ResponseSection url={url} investigation={data} busy={busy} titleOf={titleOf} save={save} />}
 
           <h5 className={HEADING}>Add a note</h5>
           <form
