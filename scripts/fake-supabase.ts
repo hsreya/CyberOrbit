@@ -3,6 +3,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 type Row = Record<string, any>;
 type DbError = { code: string; message: string };
 
+/** Column defaults the database applies on insert. */
+const COLUMN_DEFAULTS: Record<string, Row> = { incidents: { status: 'OPEN' } };
+
 /** In-memory stand-in for the few Supabase calls the server makes. */
 export class FakeSupabase {
   tables = new Map<string, Row[]>();
@@ -33,6 +36,8 @@ class Query {
   select() { return this; }
   eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v); return this; }
   in(c: string, v: unknown[]) { this.filters.push((r) => v.includes(r[c])); return this; }
+  neq(c: string, v: unknown) { this.filters.push((r) => r[c] !== v); return this; }
+  lte(c: string, v: string) { this.filters.push((r) => Date.parse(r[c]) <= Date.parse(v)); return this; }
   gte(c: string, v: string) { this.filters.push((r) => Date.parse(r[c]) >= Date.parse(v)); return this; }
   order(column: string, o: { ascending: boolean }) { this.sort = { column, ...o }; return this; }
   limit(n: number) { this.window = [0, n - 1]; return this; }
@@ -63,7 +68,7 @@ class Query {
       }
       for (const row of this.payload) {
         const existing = rows.find((r) => r[key] === row[key]);
-        if (!existing) rows.push(structuredClone(row));
+        if (!existing) rows.push({ ...COLUMN_DEFAULTS[this.table], ...structuredClone(row) });
         else if (!this.options.ignoreDuplicates) Object.assign(existing, structuredClone(row));
       }
       return { data: null, count: null, error: null };

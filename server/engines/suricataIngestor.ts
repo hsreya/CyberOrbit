@@ -7,10 +7,8 @@ import {
   loadServerEnv,
   missingWriteClientStatus,
 } from '../db/supabaseAdmin.ts';
-import {
-  buildAttackIncidents,
-  persistAttackIncidents,
-} from './attackChainEngine.ts';
+import { correlateIntoIncidents } from './incidentStore.ts';
+import { mitreFromRuleMetadata } from './mitre.ts';
 import type {
   AttackIncident,
   CorrelatableEvent,
@@ -147,7 +145,6 @@ const watcherState: SuricataWatcherStatus = {
 
 let lastFileIno = 0;
 let lastTrackedPath: string | null = null;
-const persistedIncidentSignatures = new Map<string, string>();
 
 export function resetSuricataWatcherStateForTest() {
   watcherState.configured = false;
@@ -177,7 +174,6 @@ export function resetSuricataWatcherStateForTest() {
   watcherState.dbPersistence = null;
   lastFileIno = 0;
   lastTrackedPath = null;
-  persistedIncidentSignatures.clear();
 }
 
 export function resolveConfiguredEvePath(): { evePath: string | null; wslDistro: string | null } {
@@ -413,6 +409,7 @@ export function suricataEventToCorrelatableAnomaly(
     proto: ev.proto,
     category: ev.category,
     flowId: ev.flowId,
+    ruleMitre: mitreFromRuleMetadata(ev.rawEve),
   };
 }
 
@@ -588,97 +585,17 @@ export async function correlateAndPersistSuricataAnomalies(
     return { incidents: [], persistence: null, skippedUnchanged: 0 };
   }
 
-  const { readClient } = getSupabaseClients();
-  const mergedById = new Map<string, CorrelatableEvent>();
-
-  // Load recent anomalies (last 30 minutes) from Supabase for cross-poll chain correlation
-  if (readClient) {
-    const windowCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-    const { data, error } = await readClient
-      .from('anomalies')
-      .select('*')
-      .gte('observed_at', windowCutoff)
-      .order('observed_at', { ascending: false })
-      .limit(100);
-
-    if (!error && Array.isArray(data)) {
-      for (const row of data) {
-        mergedById.set(row.id, {
-          id: row.id,
-          severity: row.severity,
-          event: row.event,
-          ip: row.ip,
-          asset: row.asset,
-          timestamp: row.timestamp,
-          observedAtIso: row.observed_at || row.created_at || new Date().toISOString(),
-          status: row.status,
-          confidence:
-            row.confidence !== null && row.confidence !== undefined
-              ? Number(row.confidence)
-              : null,
-          payloadSnippet: row.payload_snippet || '',
-          geoOrigin: row.geo_origin || 'Unknown',
-          cveId: row.cve_id || undefined,
-          attackVector: row.attack_vector || undefined,
-          sourceType: row.source_type || 'suricata_eve',
-          srcPort: row.src_port || undefined,
-          destPort: row.dest_port || undefined,
-          proto: row.proto || undefined,
-        });
-      }
-    }
-  }
-
-  for (const anom of newAnomalies) {
-    mergedById.set(anom.id, anom);
-  }
-
-  const allIncidents = buildAttackIncidents(Array.from(mergedById.values()));
-  const newIds = new Set(newAnomalies.map((a) => a.id));
-
-  // Filter to incidents touched by newly ingested anomalies and skip unchanged signatures
-  const touchedIncidents = allIncidents.filter((inc) =>
-    inc.timeline.some((t) => newIds.has(t.eventId))
-  );
-
-  const incidentsToWrite: AttackIncident[] = [];
-  let skippedUnchanged = 0;
-
-  for (const inc of touchedIncidents) {
-    const signature = `${inc.eventCount}|${inc.lastSeen}|${inc.status}|${inc.correlationScore}`;
-    if (persistedIncidentSignatures.get(inc.id) === signature) {
-      skippedUnchanged += 1;
-    } else {
-      incidentsToWrite.push(inc);
-    }
-  }
-
-  let persistence: PersistenceStatus | null = null;
-  if (incidentsToWrite.length > 0) {
-    persistence = await persistAttackIncidents(incidentsToWrite);
-    if (persistence.persisted) {
-      for (const inc of incidentsToWrite) {
-        const signature = `${inc.eventCount}|${inc.lastSeen}|${inc.status}|${inc.correlationScore}`;
-        persistedIncidentSignatures.set(inc.id, signature);
-      }
-      watcherState.incidentsPersisted += incidentsToWrite.length;
-      watcherState.lastCorrelationError = null;
-    } else {
-      watcherState.lastCorrelationError = persistence.error || 'Failed to persist correlated incidents.';
-    }
+  const { incidents, persistence } = await correlateIntoIncidents(newAnomalies);
+  if (persistence.persisted) {
+    watcherState.lastCorrelationError = null;
+    watcherState.incidentsPersisted += incidents.length;
   } else {
-    persistence = { persisted: true, target: 'supabase', recordsWritten: 0 };
+    watcherState.lastCorrelationError = persistence.error || 'Failed to persist correlated incidents.';
   }
-
   watcherState.lastCorrelatedAt = new Date().toISOString();
-  watcherState.incidentsCorrelated += touchedIncidents.length;
-  watcherState.skippedUnchangedIncidents += skippedUnchanged;
+  watcherState.incidentsCorrelated += incidents.length;
 
-  return {
-    incidents: touchedIncidents,
-    persistence,
-    skippedUnchanged,
-  };
+  return { incidents, persistence, skippedUnchanged: 0 };
 }
 
 const WRITE_CHUNK_ROWS = 200;

@@ -418,9 +418,9 @@ export default function App() {
           sensorStatus={live.error ? 'error' : live.sensor?.status ?? null}
         />
 
-        {['threats', 'rules', 'reports'].includes(activeTab) ? (
+        {['rules', 'reports'].includes(activeTab) ? (
           <DemoNotice>This section still shows sample values. Do not use them for real decisions.</DemoNotice>
-        ) : isDemo ? (
+        ) : isDemo && activeTab !== 'threats' ? (
           <DemoNotice>These values are simulated. Switch to live data in the header.</DemoNotice>
         ) : (
           <SensorNotice live={live} />

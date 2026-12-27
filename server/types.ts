@@ -52,6 +52,16 @@ export interface CorrelatableEvent {
   proto?: string;
   category?: string;
   flowId?: string;
+  /** ATT&CK tag supplied by the rule author, when the rule has one. */
+  ruleMitre?: MitreMapping;
+}
+
+export interface MitreMapping {
+  techniqueId: string;
+  techniqueName: string;
+  tactic: string;
+  basis: 'rule_metadata' | 'phrase';
+  evidence: string;
 }
 
 export type GraphNodeType = 'ip' | 'asset' | 'event' | 'alert' | 'incident';
@@ -95,6 +105,8 @@ export interface MitreTechniqueHit {
   tactic: string;
   stageKind: 'observed' | 'inferred';
   evidenceEventIds: string[];
+  basis?: 'rule_metadata' | 'phrase';
+  evidence?: string;
 }
 
 export interface AttackTimelineEntry {
@@ -134,4 +146,65 @@ export interface AttackIncident {
   nodes: AttackGraphNodeData[];
   edges: AttackRelationshipEdge[];
   timeline: AttackTimelineEntry[];
+}
+
+export type IndicatorType = 'ip' | 'domain';
+export type ThreatProviderId = 'abuseipdb' | 'virustotal' | 'otx';
+/** "not_flagged" and "no_data" never mean "safe". */
+export type ThreatVerdict = 'malicious' | 'suspicious' | 'not_flagged' | 'no_data';
+
+export interface ThreatFact {
+  label: string;
+  value: string;
+}
+
+export interface ThreatProviderResult {
+  provider: ThreatProviderId;
+  name: string;
+  status: 'ok' | 'not_configured' | 'not_supported' | 'rate_limited' | 'auth_error' | 'unavailable';
+  /** Present only when the source answered. */
+  verdict?: ThreatVerdict;
+  summary: string;
+  facts: ThreatFact[];
+  checkedAt?: string;
+  cached: boolean;
+  /** The answer is older than a day and could not be renewed. */
+  stale?: boolean;
+  error?: string;
+  retryAt?: string;
+  link: string;
+}
+
+export interface ThreatReport {
+  indicator: string;
+  type: IndicatorType;
+  verdict: ThreatVerdict | 'unknown';
+  reason: string;
+  providers: ThreatProviderResult[];
+}
+
+export interface ThreatProviderStatus {
+  provider: ThreatProviderId;
+  name: string;
+  configured: boolean;
+  hasKey: boolean;
+  keyName: string;
+  supports: IndicatorType[];
+  retryAt?: string;
+}
+
+export interface ThreatCacheStatus {
+  persisted: boolean;
+  error?: string;
+  hint?: string;
+}
+
+export interface ObservedIndicator {
+  indicator: string;
+  type: IndicatorType;
+  alertCount: number;
+  eventCount: number;
+  lastSeen: string;
+  maxSeverity?: SeverityLevel;
+  report: ThreatReport | null;
 }

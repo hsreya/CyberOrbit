@@ -17,9 +17,20 @@ import {
 import {
   buildAttackIncidents,
   fetchPersistedAttackChains,
-  persistAttackIncidents,
 } from './engines/attackChainEngine.ts';
+import {
+  anomalyRowToEvent,
+  correlateIntoIncidents,
+  INCIDENT_STATUSES,
+  setIncidentStatus,
+} from './engines/incidentStore.ts';
+import { parseIndicator } from './engines/indicator.ts';
 import { getLiveTelemetry } from './engines/telemetry.ts';
+import {
+  getThreatProviderStatus,
+  listObservedIndicators,
+  lookupIndicator,
+} from './engines/threatIntel.ts';
 import { requireWriteToken } from './security.ts';
 import type { CorrelatableEvent } from './types.ts';
 
@@ -333,6 +344,33 @@ Provide a structured analysis including:
     res.json({ flows: data || [], persistence: { persisted: true, target: 'supabase' } });
   });
 
+  // --- Phase 3: Threat Intelligence ---
+
+  router.get('/threat-intel/status', (_req, res) => {
+    res.json({ providers: getThreatProviderStatus() });
+  });
+
+  router.get('/threat-intel/indicators', async (_req, res) => {
+    try {
+      res.json(await listObservedIndicators());
+    } catch (err) {
+      const error = err instanceof Error ? err.message : 'Stored records could not be read.';
+      res.status(503).json({ indicators: [], error });
+    }
+  });
+
+  // POST, because it spends the provider quota and so needs the access token.
+  router.post('/threat-intel/lookup', async (req, res) => {
+    const parsed = parseIndicator(req.body?.indicator);
+    if (parsed.ok === false) return res.status(400).json({ code: parsed.code, error: parsed.error });
+    try {
+      res.json(await lookupIndicator(parsed.indicator, parsed.type));
+    } catch (err) {
+      console.error('Error in /api/threat-intel/lookup:', err);
+      res.status(500).json({ error: 'The lookup failed. Check the server log.' });
+    }
+  });
+
   // --- Phase 1: Persistent Anomalies Endpoints ---
 
   router.get('/anomalies', async (req, res) => {
@@ -430,6 +468,20 @@ Provide a structured analysis including:
     res.json(result);
   });
 
+  router.post('/incidents/:id/status', async (req, res) => {
+    const { id } = req.params;
+    const { status } = req.body || {};
+    if (!INCIDENT_STATUSES.includes(status)) {
+      return res
+        .status(400)
+        .json({ error: `Invalid status. Expected one of ${INCIDENT_STATUSES.join(', ')}` });
+    }
+    const { found, persistence } = await setIncidentStatus(id, status);
+    if (!persistence.persisted) return res.status(503).json({ persistence });
+    if (!found) return res.status(404).json({ error: `Incident ${id} was not found.` });
+    res.json({ id, status, persistence });
+  });
+
   router.post('/attack-chains/correlate', async (req, res) => {
     const { events, persist = true } = req.body || {};
     let sourceEvents: CorrelatableEvent[] = [];
@@ -490,25 +542,7 @@ Provide a structured analysis including:
         });
       }
 
-      const fromAnomalies: CorrelatableEvent[] = (anomRes.data || []).map((row) => ({
-        id: row.id,
-        severity: row.severity,
-        event: row.event,
-        ip: row.ip,
-        asset: row.asset,
-        timestamp: row.timestamp,
-        observedAtIso: row.observed_at || row.created_at || new Date().toISOString(),
-        status: row.status,
-        confidence: row.confidence !== null && row.confidence !== undefined ? Number(row.confidence) : null,
-        payloadSnippet: row.payload_snippet || '',
-        geoOrigin: row.geo_origin || 'Unknown',
-        cveId: row.cve_id || undefined,
-        attackVector: row.attack_vector || undefined,
-        sourceType: row.source_type || 'manual',
-        srcPort: row.src_port || undefined,
-        destPort: row.dest_port || undefined,
-        proto: row.proto || undefined,
-      }));
+      const fromAnomalies: CorrelatableEvent[] = (anomRes.data || []).map(anomalyRowToEvent);
 
       const seenIds = new Set(fromAnomalies.map((e) => e.id));
       const fromSuricata: CorrelatableEvent[] = [];
@@ -543,14 +577,12 @@ Provide a structured analysis including:
       sourceEvents = [...fromAnomalies, ...fromSuricata];
     }
 
-    const incidents = buildAttackIncidents(sourceEvents);
-    let persistence = { persisted: false, target: 'supabase' as const, recordsWritten: 0 } as ReturnType<
-      typeof missingWriteClientStatus
-    >;
-
-    if (persist) {
-      persistence = await persistAttackIncidents(incidents);
-    }
+    const { incidents, persistence } = persist
+      ? await correlateIntoIncidents(sourceEvents)
+      : {
+          incidents: buildAttackIncidents(sourceEvents),
+          persistence: { persisted: false, target: 'supabase' as const, recordsWritten: 0 },
+        };
 
     res.status(!persist || persistence.persisted ? 200 : 207).json({
       incidents,

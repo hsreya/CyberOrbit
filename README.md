@@ -123,7 +123,7 @@ Generate an access token (PowerShell) and add it to `.env.local`. The dashboard 
 ```powershell
 Add-Content .env.local ("`nCYBERORBIT_API_TOKEN=" + (node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"))
 ```
-See `.env.example` for the Supabase and Suricata settings.
+See `.env.example` for the Supabase, Suricata and threat intelligence settings. Run the files in `supabase/migrations` in order in the Supabase SQL Editor.
 
 ### 5. Start the Development Server
 ```bash
@@ -150,6 +150,11 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | Route | Method | Description |
 | :--- | :--- | :--- |
 | `/api/telemetry/live` | `GET` | Last hour of stored Suricata traffic, alert counts and sensor health |
+| `/api/attack-chains` | `GET` | Stored incidents with their timeline, graph and MITRE evidence |
+| `/api/incidents/:id/status` | `POST` | Records an analyst's status for an incident |
+| `/api/threat-intel/status` | `GET` | Which reputation sources are set up |
+| `/api/threat-intel/indicators` | `GET` | Public addresses and domains in stored Suricata records, with saved answers |
+| `/api/threat-intel/lookup` | `POST` | Checks one public IP or domain with AbuseIPDB, VirusTotal and OTX |
 | `/api/flows` | `GET` | Most recent stored Suricata flows |
 | `/api/copilot` | `POST` | Interacts with Orbit AI (Gemini 3.6 Flash) with context-aware SOC system prompts |
 | `/api/simulate-attack` | `POST` | Synthesizes complex multi-vector cyber attack scenarios and telemetry |

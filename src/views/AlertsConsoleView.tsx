@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AnomalyEvent, SeverityLevel } from '../types';
 import { apiPost } from '../lib/api';
+import { ReputationCheck } from '../components/ReputationCheck';
 import { Bell, ShieldCheck, Sparkles, Filter, CheckSquare, Square, Trash2 } from 'lucide-react';
 
 interface AlertsConsoleViewProps {
@@ -228,6 +229,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                     </td>
                     <td className="py-3.5 px-3 font-mono-code font-bold text-[#334d4a]">
                       {item.ip}
+                      {item.sourceType === 'suricata_eve' && <ReputationCheck indicator={item.ip} />}
                     </td>
                     <td className="py-3.5 px-3 font-mono-code text-[#6c8582]">
                       {item.asset}
