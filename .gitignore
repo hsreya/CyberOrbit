@@ -48,3 +48,6 @@ desktop.ini
 assets/.aistudio/
 
 __pycache__/
+
+# Self-test results of this machine
+/data/

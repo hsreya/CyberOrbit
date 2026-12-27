@@ -1,0 +1,41 @@
+{
+ "slotSeconds": 720,
+ "scenarios": [
+  {
+   "id": "port_scan",
+   "start": 1800000000,
+   "seconds": 44.0,
+   "packets": 65808
+  },
+  {
+   "id": "flood",
+   "start": 1800000720,
+   "seconds": 39.2,
+   "packets": 43004
+  },
+  {
+   "id": "botnet",
+   "start": 1800001440,
+   "seconds": 297.3,
+   "packets": 281
+  },
+  {
+   "id": "web_attack",
+   "start": 1800002160,
+   "seconds": 10.1,
+   "packets": 30
+  },
+  {
+   "id": "ssh_guessing",
+   "start": 1800002880,
+   "seconds": 58.2,
+   "packets": 540
+  },
+  {
+   "id": "normal",
+   "start": 1800003600,
+   "seconds": 109.2,
+   "packets": 3568
+  }
+ ]
+}

@@ -156,6 +156,8 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | `/api/incidents/:id/notes` | `POST` | Adds an observation (must cite alerts) or a hypothesis |
 | `/api/incidents/:id/evidence` | `POST` | Marks an alert as key evidence or not relevant |
 | `/api/incidents/:id/techniques` | `POST` | Accepts, adds or rejects a MITRE technique |
+| `/api/self-test` | `GET` | Latest self-test result and blind-spot map. Needs the access token |
+| `/api/self-test/run` | `POST` | Replays the test recording through the installed Suricata |
 | `/api/threat-intel/status` | `GET` | Which reputation sources are set up |
 | `/api/threat-intel/indicators` | `GET` | Public addresses and domains in stored Suricata records, with saved answers |
 | `/api/threat-intel/lookup` | `POST` | Checks one public IP or domain with AbuseIPDB, VirusTotal and OTX |
@@ -176,6 +178,22 @@ Investigation notes and history need `supabase/migrations/003_incident_investiga
 
 Marks unusual connection patterns, such as port sweeps and floods, separately from Suricata's alerts.
 It does not detect quiet attacks such as botnet traffic. Test results and limits: [ml/README.md](ml/README.md).
+
+---
+
+## 🎯 Detection Test
+
+Replays five attacks and some normal traffic through the installed Suricata rules and the behavior model, in a
+temporary folder in WSL. Nothing is sent over the network and nothing is written to Supabase. The latest result is
+kept in `data/self-test.json` on this computer. It needs `SURICATA_WSL_DISTRO` and does not run on Vercel or Render.
+
+The recording `server/selftest/attacks.pcap.xz` is built by `ml/build_self_test.py`:
+
+- Port scan, flood, botnet and normal traffic are short slices of [CIC-IDS2017](https://www.unb.ca/cic/datasets/ids-2017.html)
+  (Sharafaldin, Lashkari and Ghorbani, "Toward Generating a New Intrusion Detection Dataset and Intrusion Traffic
+  Characterization", ICISSP 2018). The attacker was given an outside address, checksums were corrected, connections that
+  began before the slice were dropped, and large transfers were left out of the normal traffic.
+- The website attack and SSH password guessing were made for this test, because the downloaded days do not contain them.
 
 ---
 
