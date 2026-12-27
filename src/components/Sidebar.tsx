@@ -7,6 +7,7 @@ import {
   Bell,
   SlidersHorizontal,
   RotateCcw,
+  Radar,
   FileText,
   Sparkles,
   ChevronUp
@@ -35,6 +36,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const opsNav = [
     { id: 'rules', label: 'Rules Engine', icon: SlidersHorizontal },
     { id: 'replay', label: 'Attack Replay', icon: RotateCcw },
+    { id: 'coverage', label: 'Detection Test', icon: Radar },
     { id: 'reports', label: 'Reports', icon: FileText },
   ] as const;
 

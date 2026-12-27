@@ -285,7 +285,7 @@ export async function getInvestigation(incidentId: string): Promise<Investigatio
       target: rec?.dest_ip ?? alert?.asset ?? 'unknown',
       targetPort: alert?.dest_port ?? null,
       proto: alert?.proto ?? null,
-      origin: id.startsWith('beh-') ? 'behavior_model' : alert?.source_type ?? 'unknown',
+      origin: id.startsWith('beh-') ? 'behavior_model' : id.startsWith('bcn-') ? 'check_in_timing' : alert?.source_type ?? 'unknown',
       signatureId: rec?.signature_id ?? null,
       summary: alert?.payload_snippet ?? '',
       rawRecord: rec?.raw_eve ?? null,

@@ -31,6 +31,7 @@ import {
   markEvidence,
 } from './engines/investigation.ts';
 import { parseIndicator } from './engines/indicator.ts';
+import { getSelfTestStatus, startSelfTest } from './engines/selfTest.ts';
 import { getLiveTelemetry } from './engines/telemetry.ts';
 import {
   getThreatProviderStatus,
@@ -499,6 +500,15 @@ Provide a structured analysis including:
     '/incidents/:id/status',
     investigate(async (id, body) => ({ id, ...(await changeStatus(id, body)) }))
   );
+
+  // Coverage shows what an attacker could do unseen, so reading it needs the token too.
+  router.get('/self-test', requireToken, async (_req, res) => {
+    res.json(await getSelfTestStatus());
+  });
+  router.post('/self-test/run', async (_req, res) => {
+    const { started, reason } = startSelfTest();
+    res.status(started ? 202 : 409).json(started ? await getSelfTestStatus() : { error: reason });
+  });
 
   router.post('/attack-chains/correlate', async (req, res) => {
     const { events, persist = true } = req.body || {};

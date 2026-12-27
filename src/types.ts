@@ -5,6 +5,7 @@ export type NavigationTab =
   | 'alerts'
   | 'rules'
   | 'replay'
+  | 'coverage'
   | 'reports';
 
 export type SeverityLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
@@ -278,6 +279,65 @@ export interface Investigation {
     truncated: boolean;
   };
   techniques: Array<{ techniqueId: string; techniqueName: string; tactic: string }>;
+}
+
+export type SelfTestDetector = 'suricata' | 'behavior_model' | 'check_in_timing';
+
+export interface SelfTestHit {
+  detector: SelfTestDetector;
+  title: string;
+  /** Seconds from the first attack packet until the alert would exist on a live sensor. */
+  seconds: number;
+  count: number;
+  techniqueId: string | null;
+}
+
+export interface SelfTestScenarioResult {
+  id: string;
+  name: string;
+  description: string;
+  origin: string;
+  /** null for normal traffic, where silence is the right answer. */
+  techniqueId: string | null;
+  outcome: 'caught' | 'missed' | 'quiet' | 'false_alarm';
+  /** The alerts also name the right MITRE technique. */
+  named: boolean;
+  packets: number;
+  seconds: number;
+  hits: SelfTestHit[];
+}
+
+export interface SelfTestResult {
+  finishedAt: string;
+  durationMs: number;
+  suricataVersion: string;
+  activeRules: number;
+  /** Active rules per technique, from the tags of the rule authors. */
+  rulesByTechnique: Record<string, number>;
+  scenarios: SelfTestScenarioResult[];
+}
+
+export type CoverageState = 'caught' | 'missed' | 'untested' | 'blind';
+
+export interface CoverageItem {
+  techniqueId: string;
+  techniqueName: string;
+  tactic: string;
+  state: CoverageState;
+  rules: number;
+  note: string;
+}
+
+export interface SelfTestStatus {
+  available: boolean;
+  reason?: string;
+  running: boolean;
+  startedAt: string | null;
+  error: string | null;
+  result: SelfTestResult | null;
+  coverage: CoverageItem[];
+  /** Examples of techniques that leave no trace in network traffic. */
+  outOfSight: Array<{ techniqueId: string; techniqueName: string; tactic: string }>;
 }
 
 export type IndicatorType = 'ip' | 'domain';

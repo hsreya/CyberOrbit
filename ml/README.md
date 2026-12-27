@@ -44,7 +44,7 @@ Without the "needs a reason" condition Monday raised 59 alerts.
 
 ## Limits
 
-- **It does not detect the botnet.** Slow, quiet attacks look normal to it.
+- **It does not detect the botnet.** Slow, quiet attacks look normal to it. The check-in detector below covers that one.
 - The scores are optimistic. Several versions were compared on this same Friday test: the first Isolation Forest
   setup failed the false-alarm limit (0.22%), and one with log-scaled counts missed the DDoS. The alarm level uses
   some of Friday's normal traffic, and the "needs a reason" condition was added after seeing the replay.
@@ -53,6 +53,33 @@ Without the "needs a reason" condition Monday raised 59 alerts.
 - The data is a 2017 lab network with one attacker address. Our own network had only 6 TCP connections to check against.
 - Some alerts name the victim as the source, because Suricata sometimes sees a connection from its reply side.
 - A connection is judged when it ends. The last ten minutes are kept in memory and are lost on a restart.
+
+## Check-in detector
+
+A separate timing rule (`server/engines/beaconDetector.ts`) covers the botnet that the model misses. It needs 11 visits,
+5 seconds to 15 minutes apart, with 8 of 10 gaps within 20% of the middle gap, to an outside address whose name was never
+seen in a DNS answer, web request or TLS connection. TCP only. At most one alert per computer and address each day.
+
+Regular timing alone is not enough: 86 normal pairs on Monday and 42 on Friday were just as steady, mostly web pages.
+
+Both full days replayed through the server code:
+
+| | Infected computers found | False alarms, DNS visible | False alarms, no DNS visible |
+| :--- | ---: | ---: | ---: |
+| Monday (all normal, 135,558 outgoing or internal TCP connections) | none present | 0 | 1 |
+| Friday (91,735) | 5 of 5 | 0 | 1 |
+
+Four of the five were found at the 11th visit, about 100 seconds after the first. A live sensor adds about a minute,
+because Suricata waits before it logs a finished connection.
+
+Limits:
+
+- **A botnet that uses a domain name is missed**, and many do. So is one that fakes a name in its web request.
+- Random timing hides it. In a simulation of 30 check-ins about 60 seconds apart, all were noticed at 20% variation,
+  98% at 30%, 71% at 40% and 40% at 50%.
+- Only one botnet was available, from the same lab as the normal traffic. The rule was designed after looking at both days,
+  so these are not results on unseen data.
+- Software that polls a fixed address looks the same, so an alert is a reason to check, not proof.
 
 ## Repeat it
 

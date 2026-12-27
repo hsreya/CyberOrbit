@@ -7,6 +7,7 @@ import {
   loadServerEnv,
   missingWriteClientStatus,
 } from '../db/supabaseAdmin.ts';
+import { detectBeaconing } from './beaconDetector.ts';
 import { detectUnusualBehavior } from './behaviorDetector.ts';
 import { correlateIntoIncidents } from './incidentStore.ts';
 import { mitreFromRuleMetadata } from './mitre.ts';
@@ -657,7 +658,9 @@ export async function ingestSuricataEvePayload(
     .filter((a): a is CorrelatableEvent => a !== null);
   const flowEvents = events.filter((e) => e.eventType === 'flow');
   const suricataAlertIds = new Set(anomalies.map((a) => a.id));
-  if (originType === 'suricata_eve') anomalies.push(...detectUnusualBehavior(flowEvents));
+  if (originType === 'suricata_eve') {
+    anomalies.push(...detectUnusualBehavior(flowEvents), ...detectBeaconing(events));
+  }
 
   const eventWrite = await insertNewRows(
     'suricata_events',

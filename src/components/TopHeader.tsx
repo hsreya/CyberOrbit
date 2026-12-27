@@ -41,6 +41,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     alerts: { breadcrumb: 'SOC COMMAND / TRIAGE', main: 'Alerts & Incidents Console' },
     rules: { breadcrumb: 'OPERATIONS / FIREWALL', main: 'WAF & Rules Engine' },
     replay: { breadcrumb: 'OPERATIONS / FORENSICS', main: 'Attack Sequence Replay' },
+    coverage: { breadcrumb: 'OPERATIONS / READINESS', main: 'Detection Test' },
     reports: { breadcrumb: 'OPERATIONS / INTELLIGENCE', main: 'Security Executive Reports' },
   };
 

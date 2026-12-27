@@ -33,6 +33,7 @@ import { ThreatIntelView } from './views/ThreatIntelView';
 import { AlertsConsoleView } from './views/AlertsConsoleView';
 import { RulesEngineView } from './views/RulesEngineView';
 import { AttackReplayView } from './views/AttackReplayView';
+import { DetectionTestView } from './views/DetectionTestView';
 import { ReportsView } from './views/ReportsView';
 
 export default function App() {
@@ -119,6 +120,7 @@ export default function App() {
       alerts: 'Alerts Console',
       rules: 'Rules Engine',
       replay: 'Attack Replay',
+      coverage: 'Detection Test',
       reports: 'Reports',
     };
     triggerToast(`${labels[tab]} loaded`);
@@ -476,6 +478,8 @@ export default function App() {
             onAnomaliesUpdated={live.refresh}
           />
         )}
+
+        {activeTab === 'coverage' && <DetectionTestView />}
 
         {activeTab === 'reports' && <ReportsView />}
       </main>

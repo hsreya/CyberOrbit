@@ -48,13 +48,13 @@ export function mitreFromRuleMetadata(rawEve: Record<string, unknown> | undefine
   };
 }
 
-function isPrivateIp(ip: string): boolean {
+export function isPrivateIp(ip: string): boolean {
   return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|f[cd][0-9a-f]{2}:|fe80:)/i.test(ip);
 }
 
 type Technique = Pick<MitreMapping, 'techniqueId' | 'techniqueName' | 'tactic'>;
 
-/** Techniques an analyst can choose: those that show up in network traffic. Taken from the tags in the installed Suricata rules, plus T1110 and T1595. */
+/** Techniques an analyst can choose: those that show up in network traffic. Most come from the tags in the installed Suricata rules. */
 export const TECHNIQUES: Technique[] = [
   ['T1001', 'Data Obfuscation', 'Command and Control'],
   ['T1005', 'Data from Local System', 'Collection'],
@@ -87,6 +87,7 @@ export const TECHNIQUES: Technique[] = [
   ['T1486', 'Data Encrypted for Impact', 'Impact'],
   ['T1496', 'Resource Hijacking', 'Impact'],
   ['T1498', 'Network Denial of Service', 'Impact'],
+  ['T1499', 'Endpoint Denial of Service', 'Impact'],
   ['T1505', 'Server Software Component', 'Persistence'],
   ['T1552', 'Unsecured Credentials', 'Credential Access'],
   ['T1566', 'Phishing', 'Initial Access'],
@@ -97,6 +98,20 @@ export const TECHNIQUES: Technique[] = [
   ['T1573', 'Encrypted Channel', 'Command and Control'],
   ['T1590', 'Gather Victim Network Information', 'Reconnaissance'],
   ['T1595', 'Active Scanning', 'Reconnaissance'],
+  // Can show up in network traffic, but no installed rule was tagged with them when this list was made.
+  ['T1008', 'Fallback Channels', 'Command and Control'],
+  ['T1020', 'Automated Exfiltration', 'Exfiltration'],
+  ['T1029', 'Scheduled Transfer', 'Exfiltration'],
+  ['T1030', 'Data Transfer Size Limits', 'Exfiltration'],
+  ['T1039', 'Data from Network Shared Drive', 'Collection'],
+  ['T1104', 'Multi-Stage Channels', 'Command and Control'],
+  ['T1132', 'Data Encoding', 'Command and Control'],
+  ['T1133', 'External Remote Services', 'Initial Access'],
+  ['T1135', 'Network Share Discovery', 'Discovery'],
+  ['T1187', 'Forced Authentication', 'Credential Access'],
+  ['T1199', 'Trusted Relationship', 'Initial Access'],
+  ['T1557', 'Adversary-in-the-Middle', 'Credential Access'],
+  ['T1571', 'Non-Standard Port', 'Command and Control'],
 ].map(([techniqueId, techniqueName, tactic]) => ({ techniqueId, techniqueName, tactic }));
 
 // Whole phrases only. A phrase belongs here only if it names the behaviour itself.
