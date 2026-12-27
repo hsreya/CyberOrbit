@@ -3,6 +3,11 @@ import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
 import { Toast } from './components/Toast';
 import { RoleSwitcherModal } from './components/RoleSwitcherModal';
+import { AccessTokenModal } from './components/AccessTokenModal';
+import { DemoNotice, SensorNotice } from './components/DataNotice';
+import { LiveFlowsPanel } from './components/LiveFlowsPanel';
+import { apiPost } from './lib/api';
+import { useLiveTelemetry } from './lib/useLiveTelemetry';
 import { testSupabaseConnection, type SupabaseConnectionResult } from './lib/supabase';
 import {
   NavigationTab,
@@ -12,6 +17,7 @@ import {
   ThreatVector,
   TrafficPoint,
   ChatMessage,
+  DataMode,
 } from './types';
 import {
   INITIAL_TRAFFIC_DATA,
@@ -38,7 +44,12 @@ export default function App() {
   const [operator, setOperator] = useState<Operator>(OPERATOR_PROFILES[0]);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
 
-  // Metrics State
+  // Live = stored Suricata data. Demo = the built-in simulation.
+  const [dataMode, setDataMode] = useState<DataMode>('live');
+  const isDemo = dataMode === 'demo';
+  const live = useLiveTelemetry(!isDemo);
+
+  // Metrics State (demo mode)
   const [throughput, setThroughput] = useState('1.84');
   const [activeFlows, setActiveFlows] = useState(18429);
   const [threatsCount, setThreatsCount] = useState(7);
@@ -63,20 +74,8 @@ export default function App() {
     {
       id: 'msg-0',
       sender: 'bot',
-      text: 'Traffic elevated on edge-api-02. Rate limiting applied automatically.',
-      timestamp: '15:30',
-    },
-    {
-      id: 'msg-1',
-      sender: 'user',
-      text: 'What is the priority item?',
-      timestamp: '15:31',
-    },
-    {
-      id: 'msg-2',
-      sender: 'bot',
-      text: 'Review gateway-01 SYN anomaly. 91% confidence score.',
-      timestamp: '15:31',
+      text: 'Hello, I am Orbit AI. Ask me about an alert or a security topic.',
+      timestamp: '',
     },
   ]);
   const [isCopilotLoading, setIsCopilotLoading] = useState(false);
@@ -110,25 +109,6 @@ export default function App() {
     checkSystemHealth(false);
   }, [checkSystemHealth]);
 
-  const refreshAnomaliesFromSupabase = useCallback(async () => {
-    try {
-      const res = await fetch('/api/anomalies');
-      const data = await res.json();
-      if (res.ok && data.persistence?.persisted && Array.isArray(data.anomalies) && data.anomalies.length > 0) {
-        setAnomalies(data.anomalies);
-        setThreatsCount(
-          data.anomalies.filter(
-            (a: AnomalyEvent) => a.status === 'UNREVIEWED'
-          ).length
-        );
-      } else if (!res.ok && data.persistence?.error) {
-        triggerToast(`Supabase: ${data.persistence.errorCode || 'ERR'} — check Attack Chain / DB status`);
-      }
-    } catch {
-      // ignore transient network check error here; surfaced in health indicator
-    }
-  }, []);
-
   // Tab Handler with Toast
   const handleTabChange = (tab: NavigationTab) => {
     setActiveTab(tab);
@@ -146,7 +126,7 @@ export default function App() {
 
   // Live Traffic Simulation Loop
   useEffect(() => {
-    if (!isLiveTraffic) return;
+    if (!isDemo || !isLiveTraffic) return;
     const interval = setInterval(() => {
       setTrafficData((prev) => {
         const last = prev[prev.length - 1];
@@ -172,19 +152,21 @@ export default function App() {
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [isLiveTraffic]);
+  }, [isDemo, isLiveTraffic]);
 
   // Run Simulation Handler
   const handleRunSimulation = async () => {
     setIsSimulating(true);
-    triggerToast('Synthetic simulation initiated');
+    setDataMode('demo');
+    triggerToast('Synthetic simulation started in demo mode');
 
     try {
-      const res = await fetch('/api/simulate-attack', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
+      const res = await apiPost('/api/simulate-attack');
       const data = await res.json();
+      if (!res.ok) {
+        triggerToast('Simulation did not run');
+        return;
+      }
 
       if (data.anomaly) {
         const date = new Date();
@@ -230,7 +212,7 @@ export default function App() {
         ]);
       }
     } catch {
-      triggerToast('Simulation data generated locally');
+      triggerToast('Simulation failed: server not reachable');
     } finally {
       setIsSimulating(false);
     }
@@ -254,7 +236,20 @@ export default function App() {
   };
 
   // Review & Confirm Anomaly
-  const handleReviewAnomaly = (id: string) => {
+  const handleReviewAnomaly = async (id: string) => {
+    if (!isDemo) {
+      if (live.anomalies.find((a) => a.id === id)?.status !== 'UNREVIEWED') return;
+      try {
+        const res = await apiPost(`/api/anomalies/${encodeURIComponent(id)}/status`, {
+          status: 'CONFIRMED',
+        });
+        triggerToast(res.ok ? 'Alert confirmed and saved' : 'Alert was not updated');
+        if (res.ok) await live.refresh();
+      } catch {
+        triggerToast('Alert was not updated: server not reachable');
+      }
+      return;
+    }
     setAnomalies((prev) =>
       prev.map((a) => {
         if (a.id === id) {
@@ -277,11 +272,7 @@ export default function App() {
     setIsCopilotLoading(true);
 
     try {
-      const res = await fetch('/api/analyze-packet', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ anomaly }),
-      });
+      const res = await apiPost('/api/analyze-packet', { anomaly });
       const data = await res.json();
 
       setChatMessages((prev) => [
@@ -295,7 +286,7 @@ export default function App() {
         {
           id: `msg-bot-${Date.now()}`,
           sender: 'bot',
-          text: data.analysis || 'Analysis complete. Recommended action: Add IP to WAF blocklist.',
+          text: data.analysis || `No analysis was produced. ${data.error || ''}`,
           timestamp: 'Just now',
         },
       ]);
@@ -305,7 +296,7 @@ export default function App() {
         {
           id: `msg-bot-${Date.now()}`,
           sender: 'bot',
-          text: `Analysis for ${anomaly.event}: Suspected malicious scanning payload from ${anomaly.ip}. Recommended action: Block IP in WAF rules.`,
+          text: `${anomaly.event} was not analyzed: the server could not be reached.`,
           timestamp: 'Just now',
         },
       ]);
@@ -327,21 +318,27 @@ export default function App() {
     setIsCopilotLoading(true);
 
     try {
-      const res = await fetch('/api/copilot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: text,
-          context: {
+      const context = isDemo
+        ? {
+            dataMode: 'demo (simulated values, not real telemetry)',
             throughput,
             activeFlows,
             threatsCount,
             mitigatedCount,
             threatVector,
             topAnomaly: anomalies[0],
-          },
-          history: chatMessages.slice(-4),
-        }),
+          }
+        : {
+            dataMode: 'live',
+            sensorStatus: live.sensor?.status ?? 'unknown',
+            sensorProblem: live.error || live.sensor?.lastError || null,
+            lastHour: live.telemetry?.totals ?? null,
+            recentAlerts: live.anomalies.slice(0, 10),
+          };
+      const res = await apiPost('/api/copilot', {
+        message: text,
+        context,
+        history: chatMessages.slice(-4),
       });
 
       const data = await res.json();
@@ -349,7 +346,7 @@ export default function App() {
       const botMsg: ChatMessage = {
         id: `msg-bot-${Date.now()}`,
         sender: 'bot',
-        text: data.reply || `Correlated telemetry logs for "${text}". All edge gateways operating within threshold.`,
+        text: data.reply || `No answer was produced. ${data.error || ''}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
 
@@ -360,7 +357,7 @@ export default function App() {
         {
           id: `msg-bot-${Date.now()}`,
           sender: 'bot',
-          text: `Correlated telemetry logs for "${text}". All edge gateways operating within threshold.`,
+          text: 'No answer was produced: the server could not be reached.',
           timestamp: 'Just now',
         },
       ]);
@@ -385,7 +382,8 @@ export default function App() {
   };
 
   // Filter anomalies based on search bar
-  const filteredAnomalies = anomalies.filter(
+  const visibleAnomalies = isDemo ? anomalies : live.anomalies;
+  const filteredAnomalies = visibleAnomalies.filter(
     (a) =>
       a.event.toLowerCase().includes(searchQuery.toLowerCase()) ||
       a.ip.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -415,11 +413,23 @@ export default function App() {
           apiHealthy={apiHealthy}
           dbHealth={dbHealth}
           onRefreshHealth={() => checkSystemHealth(true)}
+          dataMode={dataMode}
+          onToggleDataMode={() => setDataMode(isDemo ? 'live' : 'demo')}
+          sensorStatus={live.error ? 'error' : live.sensor?.status ?? null}
         />
+
+        {['rules', 'reports'].includes(activeTab) ? (
+          <DemoNotice>This section still shows sample values. Do not use them for real decisions.</DemoNotice>
+        ) : isDemo && activeTab !== 'threats' ? (
+          <DemoNotice>These values are simulated. Switch to live data in the header.</DemoNotice>
+        ) : (
+          <SensorNotice live={live} />
+        )}
 
         {/* Tab View Switching */}
         {activeTab === 'overview' && (
           <OverviewView
+            live={isDemo ? null : live}
             throughput={throughput}
             activeFlows={activeFlows}
             threatsCount={threatsCount}
@@ -438,7 +448,8 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'traffic' && <LiveTrafficView />}
+        {activeTab === 'traffic' &&
+          (isDemo ? <LiveTrafficView /> : <LiveFlowsPanel sensor={live.sensor} />)}
 
         {activeTab === 'threats' && <ThreatIntelView />}
 
@@ -460,8 +471,9 @@ export default function App() {
 
         {activeTab === 'replay' && (
           <AttackReplayView
-            anomalies={anomalies}
-            onAnomaliesUpdated={refreshAnomaliesFromSupabase}
+            anomalies={visibleAnomalies}
+            isDemo={isDemo}
+            onAnomaliesUpdated={live.refresh}
           />
         )}
 
@@ -480,6 +492,7 @@ export default function App() {
       />
 
       {/* Bottom Floating Toast */}
+      <AccessTokenModal />
       <Toast message={toastMessage} />
     </div>
   );

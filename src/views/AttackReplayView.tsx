@@ -13,6 +13,9 @@ import {
   Clock,
   Activity,
 } from 'lucide-react';
+import { DemoNotice } from '../components/DataNotice';
+import { ReputationCheck } from '../components/ReputationCheck';
+import { apiPost } from '../lib/api';
 import { AttackChainGraph } from '../components/AttackChainGraph';
 import type {
   AnomalyEvent,
@@ -25,6 +28,7 @@ import type {
 
 interface AttackReplayViewProps {
   anomalies?: AnomalyEvent[];
+  isDemo: boolean;
   onAnomaliesUpdated?: () => void;
 }
 
@@ -81,6 +85,7 @@ const SAMPLE_WSL_EVE_JSONL = [
 
 export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
   anomalies = [],
+  isDemo,
   onAnomaliesUpdated,
 }) => {
   const [viewMode, setViewMode] = useState<'chains' | 'replay'>('chains');
@@ -101,9 +106,11 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
   const [suricataStatus, setSuricataStatus] = useState<SuricataWatcherStatus | null>(null);
   const [showEveIngest, setShowEveIngest] = useState(false);
   const [eveInput, setEveInput] = useState('');
-  const [eveOrigin, setEveOrigin] = useState<'suricata_eve' | 'simulated'>('suricata_eve');
+  const [eveOrigin, setEveOrigin] = useState<'suricata_eve' | 'simulated'>('simulated');
   const [isIngestingEve, setIsIngestingEve] = useState(false);
   const [eveResultMsg, setEveResultMsg] = useState<string | null>(null);
+
+  const [statusError, setStatusError] = useState<string | null>(null);
 
   const selectedIncident =
     incidents.find((inc) => inc.id === selectedIncidentId) || incidents[0] || null;
@@ -158,26 +165,23 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
           ? {
               events: anomalies.map((a) => ({
                 ...a,
-                observedAtIso: new Date().toISOString(),
-                sourceType: 'manual',
+                observedAtIso: a.observedAtIso ?? new Date().toISOString(),
+                sourceType: isDemo ? 'simulated' : a.sourceType,
               })),
-              persist: true,
+              persist: !isDemo, // demo alerts must never become stored incidents
             }
           : { persist: true };
 
-      const res = await fetch('/api/attack-chains/correlate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const res = await apiPost('/api/attack-chains/correlate', payload);
       const data = await res.json();
-      setPersistenceStatus(data.persistence || null);
+      setPersistenceStatus(payload.persist ? data.persistence || null : null);
       if (Array.isArray(data.incidents)) {
         setIncidents(data.incidents);
         if (data.incidents.length > 0) {
           setSelectedIncidentId(data.incidents[0].id);
         }
       }
+      if (payload.persist && data.persistence?.persisted) await loadPersistedChains();
     } catch (err: unknown) {
       setPersistenceStatus({
         persisted: false,
@@ -189,12 +193,31 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
     }
   };
 
+  const handleSetStatus = async (id: string, status: AttackIncident['status']) => {
+    setStatusError(null);
+    try {
+      const res = await apiPost(`/api/incidents/${encodeURIComponent(id)}/status`, { status });
+      if (res.ok) {
+        setIncidents((prev) => prev.map((inc) => (inc.id === id ? { ...inc, status } : inc)));
+        return;
+      }
+      const data = await res.json();
+      setStatusError(data.error || data.persistence?.error || 'The status was not saved.');
+    } catch {
+      setStatusError('The status was not saved: server not reachable.');
+    }
+  };
+
   const handlePollSuricataFile = async () => {
     setIsIngestingEve(true);
     setEveResultMsg(null);
     try {
-      const res = await fetch('/api/suricata/poll', { method: 'POST' });
+      const res = await apiPost('/api/suricata/poll');
       const data = await res.json();
+      if (!res.ok) {
+        setEveResultMsg(data.error || 'Poll failed.');
+        return;
+      }
       if (data.status) setSuricataStatus(data.status);
       if (data.ingestResult) {
         setEveResultMsg(
@@ -206,6 +229,7 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
         if (Array.isArray(data.correlatedIncidents) && data.correlatedIncidents.length > 0) {
           setIncidents(data.correlatedIncidents);
           setSelectedIncidentId(data.correlatedIncidents[0].id);
+          await loadPersistedChains();
         }
         onAnomaliesUpdated?.();
       } else {
@@ -225,16 +249,16 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
     setEveResultMsg(null);
 
     try {
-      const res = await fetch('/api/suricata/eve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          eveJsonLines: eveInput,
-          originType: eveOrigin,
-          correlate: true,
-        }),
+      const res = await apiPost('/api/suricata/eve', {
+        eveJsonLines: eveInput,
+        originType: eveOrigin,
+        correlate: true,
       });
       const data = await res.json();
+      if (!res.ok) {
+        setEveResultMsg(data.error || 'EVE ingestion failed.');
+        return;
+      }
       const firstFail =
         data.persistence?.suricataEvents?.persisted === false
           ? data.persistence.suricataEvents
@@ -253,6 +277,7 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
       if (Array.isArray(data.incidents) && data.incidents.length > 0) {
         setIncidents(data.incidents);
         setSelectedIncidentId(data.incidents[0].id);
+        if (data.dbAllPersisted) await loadPersistedChains();
       }
       onAnomaliesUpdated?.();
       await loadSuricataStatus();
@@ -308,6 +333,9 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
+      {viewMode === 'replay' && (
+        <DemoNotice>This replay is a scripted example, not a recorded attack.</DemoNotice>
+      )}
       {/* Top Banner + Mode Switcher */}
       <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -568,6 +596,7 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
                           >
                             {inc.severity}
                           </span>
+                          <span className="text-[10px] font-bold opacity-80">{inc.status}</span>
                           <span className="text-[10px] font-mono-code opacity-80">
                             Corr: {inc.correlationScore}/100 · ML:{' '}
                             {inc.mlConfidence !== null ? `${inc.mlConfidence}%` : 'N/A'}
@@ -581,6 +610,7 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
                           {inc.mitreTechniques.map((m) => (
                             <span
                               key={m.techniqueId}
+                              title={`${m.techniqueName}. ${m.evidence ?? ''}`}
                               className={`text-[9px] font-mono-code font-bold px-1.5 py-0.5 rounded ${
                                 active
                                   ? 'bg-white/15 text-[#d49b28]'
@@ -617,6 +647,26 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
                       </div>
 
                       <div className="flex gap-2 text-xs">
+                        <label className="bg-[#f0f5f3] px-3 py-2 rounded-xl border border-[#d4deda] text-center">
+                          <span className="text-[9px] font-bold text-[#6c8582] uppercase block">
+                            Status
+                          </span>
+                          <select
+                            value={selectedIncident.status}
+                            disabled={isDemo}
+                            onChange={(e) =>
+                              handleSetStatus(
+                                selectedIncident.id,
+                                e.target.value as AttackIncident['status']
+                              )
+                            }
+                            className="bg-transparent border-none font-bold text-[#334d4a]"
+                          >
+                            {['OPEN', 'INVESTIGATING', 'CONTAINED', 'RESOLVED'].map((s) => (
+                              <option key={s}>{s}</option>
+                            ))}
+                          </select>
+                        </label>
                         <div className="bg-[#f0f5f3] px-3 py-2 rounded-xl border border-[#d4deda] text-center">
                           <span className="text-[9px] font-bold text-[#6c8582] uppercase block">
                             Correlation
@@ -637,6 +687,47 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
                         </div>
                       </div>
                     </div>
+
+                    {statusError && (
+                      <p role="alert" className="text-xs font-bold text-[#d94b4b] mt-0">
+                        {statusError}
+                      </p>
+                    )}
+
+                    <div className="text-[11px] text-[#253835] mb-3">
+                      <b>MITRE ATT&CK:</b>{' '}
+                      {selectedIncident.mitreTechniques.length === 0
+                        ? 'No technique is supported by the evidence so far.'
+                        : null}
+                      <ul className="m-0 mt-1 pl-4">
+                        {selectedIncident.mitreTechniques.map((m) => (
+                          <li key={m.techniqueId}>
+                            <b className="font-mono-code">{m.techniqueId}</b> {m.techniqueName} (
+                            {m.tactic}), {m.evidenceEventIds.length} alert(s).{' '}
+                            <span className="text-[#6c8582]">
+                              {m.basis === 'rule_metadata' ? 'Strong' : 'Moderate'} basis
+                              {m.evidence ? `: ${m.evidence}` : ''}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    {!isDemo && selectedIncident.originType !== 'simulated' && (
+                      <div className="text-[11px] text-[#253835] mb-3">
+                        <b>Source reputation:</b>
+                        <ul className="m-0 mt-1 pl-4">
+                          {selectedIncident.sourceIps.slice(0, 10).map((ip) => (
+                            <li key={ip}>
+                              <span className="font-mono-code font-bold">{ip}</span>
+                              <ReputationCheck indicator={ip} />
+                            </li>
+                          ))}
+                        </ul>
+                        {selectedIncident.sourceIps.length > 10 &&
+                          `Showing 10 of ${selectedIncident.sourceIps.length} sources.`}
+                      </div>
+                    )}
 
                     {/* Observed vs Inferred Legend */}
                     <div className="flex flex-wrap items-center gap-3 text-[11px] mb-3">

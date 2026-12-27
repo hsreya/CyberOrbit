@@ -1,3 +1,4 @@
+import './test-env.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -16,6 +17,8 @@ import {
   scoreEventPair,
 } from '../server/engines/attackChainEngine.ts';
 import vercelApp from '../api/index.ts';
+import { setSupabaseClientsForTest } from '../server/db/supabaseAdmin.ts';
+import { FakeSupabase } from './fake-supabase.ts';
 import type { CorrelatableEvent } from '../server/types.ts';
 
 async function testStatsUnsupportedAndMalformedParsing() {
@@ -325,17 +328,20 @@ async function testVercelAppRoutes() {
 
     const copilotRes = await fetch(`${baseUrl}/api/copilot`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.CYBERORBIT_API_TOKEN}` },
       body: JSON.stringify({ message: 'Status check' }),
     });
     assert.equal(copilotRes.status, 200);
 
-    const simRes = await fetch(`${baseUrl}/api/simulate-attack`, { method: 'POST' });
+    const simRes = await fetch(`${baseUrl}/api/simulate-attack`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.CYBERORBIT_API_TOKEN}` },
+    });
     assert.equal(simRes.status, 200);
 
     const corrRes = await fetch(`${baseUrl}/api/attack-chains/correlate`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.CYBERORBIT_API_TOKEN}` },
       body: JSON.stringify({
         persist: false,
         events: [
@@ -369,10 +375,15 @@ async function testVercelAppRoutes() {
 }
 
 async function main() {
-  await testStatsUnsupportedAndMalformedParsing();
-  await testSafeTailingPartialLinesRestartAndRotation();
-  await testDeduplicationAndCorrelation();
-  await testVercelAppRoutes();
+  for (const test of [
+    testStatsUnsupportedAndMalformedParsing,
+    testSafeTailingPartialLinesRestartAndRotation,
+    testDeduplicationAndCorrelation,
+    testVercelAppRoutes,
+  ]) {
+    setSupabaseClientsForTest(new FakeSupabase().client);
+    await test();
+  }
 }
 
 main().catch((err) => {

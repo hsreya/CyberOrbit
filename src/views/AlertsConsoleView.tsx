@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { AnomalyEvent, SeverityLevel } from '../types';
+import { apiPost } from '../lib/api';
+import { ReputationCheck } from '../components/ReputationCheck';
 import { Bell, ShieldCheck, Sparkles, Filter, CheckSquare, Square, Trash2 } from 'lucide-react';
 
 interface AlertsConsoleViewProps {
@@ -45,18 +47,14 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
   const handleGenerateSummary = async () => {
     setIsGeneratingSummary(true);
     try {
-      const res = await fetch('/api/copilot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: 'Generate a 3-bullet executive incident summary of all active unreviewed security anomalies.',
-          context: { anomalies: filtered },
-        }),
+      const res = await apiPost('/api/copilot', {
+        message: 'Generate a 3-bullet executive incident summary of all active unreviewed security anomalies.',
+        context: { anomalies: filtered },
       });
       const data = await res.json();
-      setAiSummary(data.reply || 'Summary generated.');
+      setAiSummary(data.reply || `No summary was produced. ${data.error || ''}`);
     } catch {
-      setAiSummary('Top risk driver: HTTP Flood on edge-api-02 from Frankfurt Tor exits. Recommend immediate IP range rate-limiting.');
+      setAiSummary('No summary was produced: the server could not be reached.');
     } finally {
       setIsGeneratingSummary(false);
     }
@@ -137,7 +135,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
               className="bg-[#d49b28] hover:bg-[#b8821a] text-white px-4 py-1.5 rounded-full font-bold text-xs border-none cursor-pointer flex items-center gap-1.5"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Bulk Confirm & Mitigate</span>
+              <span>Bulk Confirm</span>
             </button>
           </div>
         )}
@@ -182,6 +180,13 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
               </tr>
             </thead>
             <tbody>
+              {filtered.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="py-6 text-center text-[#6c8582]">
+                    No alerts match. Check the sensor status above before treating this as all clear.
+                  </td>
+                </tr>
+              )}
               {filtered.map((item) => {
                 const isSelected = selectedIds.includes(item.id);
                 return (
@@ -219,11 +224,12 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                     <td className="py-3.5 px-3">
                       <b className="block text-[#253835] font-bold">{item.event}</b>
                       <small className="text-[#6c8582] text-[10px] block">
-                        {item.attackVector || 'Network Spike'}
+                        {item.attackVector || 'Not specified'}
                       </small>
                     </td>
                     <td className="py-3.5 px-3 font-mono-code font-bold text-[#334d4a]">
                       {item.ip}
+                      {item.sourceType === 'suricata_eve' && <ReputationCheck indicator={item.ip} />}
                     </td>
                     <td className="py-3.5 px-3 font-mono-code text-[#6c8582]">
                       {item.asset}
@@ -249,7 +255,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                         }`}
                       >
                         {item.status === 'CONFIRMED' || item.status === 'MITIGATED'
-                          ? 'Mitigated'
+                          ? item.status === 'MITIGATED' ? 'Mitigated' : 'Confirmed'
                           : 'Triage'}
                       </button>
                     </td>

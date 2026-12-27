@@ -17,8 +17,21 @@ import {
 import {
   buildAttackIncidents,
   fetchPersistedAttackChains,
-  persistAttackIncidents,
 } from './engines/attackChainEngine.ts';
+import {
+  anomalyRowToEvent,
+  correlateIntoIncidents,
+  INCIDENT_STATUSES,
+  setIncidentStatus,
+} from './engines/incidentStore.ts';
+import { parseIndicator } from './engines/indicator.ts';
+import { getLiveTelemetry } from './engines/telemetry.ts';
+import {
+  getThreatProviderStatus,
+  listObservedIndicators,
+  lookupIndicator,
+} from './engines/threatIntel.ts';
+import { requireWriteToken } from './security.ts';
 import type { CorrelatableEvent } from './types.ts';
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -38,6 +51,7 @@ function getGeminiClient(): GoogleGenAI | null {
 export function createApiRouter() {
   loadServerEnv();
   const router = express.Router();
+  router.use(requireWriteToken);
 
   // Existing Health Check (preserved + extended with genuine integration status)
   router.get('/health', async (_req, res) => {
@@ -80,7 +94,8 @@ export function createApiRouter() {
 
       if (!ai) {
         return res.json({
-          reply: `[Demo Mode - No API Key Set] Processed inquiry: "${message}". All edge proxies report normal operations. Recommendation: Monitor SYN threshold on gateway-01.`,
+          reply:
+            'Orbit AI is not configured, so no analysis was performed. Add GEMINI_API_KEY to .env.local and restart the server.',
         });
       }
 
@@ -117,7 +132,7 @@ Context about current dashboard state: ${JSON.stringify(context || {})}`;
       res.status(500).json({
         error: msg,
         reply:
-          'Apologies, an anomaly occurred while correlating telemetry logs with Orbit AI. Proceeding with local heuristics.',
+          'Orbit AI could not be reached, so no analysis was performed. Check the server log and try again.',
       });
     }
   });
@@ -194,12 +209,8 @@ Return a JSON object with:
 
       if (!ai) {
         return res.json({
-          analysis: `Analysis for ${anomaly?.event || 'Event'}: Suspected botnet probe originating from ${anomaly?.ip || 'IP'}. Request payload matches automated vulnerability scanning signatures.`,
-          recommendedActions: [
-            'Apply automatic IP ban to firewall ACL',
-            'Enforce Cloudflare Turnstile CAPTCHA on endpoint',
-            'Update signature rule in WAF Engine',
-          ],
+          analysis:
+            'Orbit AI is not configured, so this event was not analyzed. Add GEMINI_API_KEY to .env.local and restart the server.',
         });
       }
 
@@ -305,6 +316,61 @@ Provide a structured analysis including:
     });
   });
 
+  // --- Live dashboard telemetry (stored Suricata records only) ---
+
+  router.get('/telemetry/live', async (_req, res) => {
+    const [result, sensor] = await Promise.all([getLiveTelemetry(), getSuricataWatcherStatus()]);
+    res.status(result.telemetry ? 200 : 503).json({ ...result, sensor });
+  });
+
+  router.get('/flows', async (req, res) => {
+    const { readClient } = getSupabaseClients();
+    if (!readClient) {
+      return res.status(503).json({ flows: [], persistence: missingWriteClientStatus() });
+    }
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+    const { data, error } = await readClient
+      .from('network_flows')
+      .select('id,source_ip,source_port,dest_ip,dest_port,protocol,bytes,packets,status,recorded_at')
+      .eq('source_type', 'suricata_eve')
+      .order('recorded_at', { ascending: false })
+      .limit(limit);
+    if (error) {
+      return res.status(503).json({
+        flows: [],
+        persistence: formatSupabaseError(error, 'Failed to read network flows'),
+      });
+    }
+    res.json({ flows: data || [], persistence: { persisted: true, target: 'supabase' } });
+  });
+
+  // --- Phase 3: Threat Intelligence ---
+
+  router.get('/threat-intel/status', (_req, res) => {
+    res.json({ providers: getThreatProviderStatus() });
+  });
+
+  router.get('/threat-intel/indicators', async (_req, res) => {
+    try {
+      res.json(await listObservedIndicators());
+    } catch (err) {
+      const error = err instanceof Error ? err.message : 'Stored records could not be read.';
+      res.status(503).json({ indicators: [], error });
+    }
+  });
+
+  // POST, because it spends the provider quota and so needs the access token.
+  router.post('/threat-intel/lookup', async (req, res) => {
+    const parsed = parseIndicator(req.body?.indicator);
+    if (parsed.ok === false) return res.status(400).json({ code: parsed.code, error: parsed.error });
+    try {
+      res.json(await lookupIndicator(parsed.indicator, parsed.type));
+    } catch (err) {
+      console.error('Error in /api/threat-intel/lookup:', err);
+      res.status(500).json({ error: 'The lookup failed. Check the server log.' });
+    }
+  });
+
   // --- Phase 1: Persistent Anomalies Endpoints ---
 
   router.get('/anomalies', async (req, res) => {
@@ -316,11 +382,12 @@ Provide a structured analysis including:
       });
     }
     const limit = Math.min(200, Math.max(1, Number(req.query.limit || 100)));
-    const { data, error } = await readClient
-      .from('anomalies')
-      .select('*')
-      .order('observed_at', { ascending: false })
-      .limit(limit);
+    const source = req.query.source;
+    let query = readClient.from('anomalies').select('*');
+    if (source === 'suricata_eve' || source === 'simulated' || source === 'manual') {
+      query = query.eq('source_type', source);
+    }
+    const { data, error } = await query.order('observed_at', { ascending: false }).limit(limit);
 
     if (error) {
       return res.status(503).json({
@@ -368,15 +435,20 @@ Provide a structured analysis including:
       return res.status(503).json({ persistence: missingWriteClientStatus() });
     }
 
-    const { error } = await writeClient
+    const { data, error } = await writeClient
       .from('anomalies')
       .update({ status })
-      .eq('id', id);
+      .eq('id', id)
+      .select('id');
 
     if (error) {
       return res.status(503).json({
         persistence: formatSupabaseError(error, `Failed to update anomaly ${id}`),
       });
+    }
+
+    if (!data || data.length === 0) {
+      return res.status(404).json({ error: `Alert ${id} was not found.` });
     }
 
     res.json({
@@ -394,6 +466,20 @@ Provide a structured analysis including:
       return res.status(503).json(result);
     }
     res.json(result);
+  });
+
+  router.post('/incidents/:id/status', async (req, res) => {
+    const { id } = req.params;
+    const { status } = req.body || {};
+    if (!INCIDENT_STATUSES.includes(status)) {
+      return res
+        .status(400)
+        .json({ error: `Invalid status. Expected one of ${INCIDENT_STATUSES.join(', ')}` });
+    }
+    const { found, persistence } = await setIncidentStatus(id, status);
+    if (!persistence.persisted) return res.status(503).json({ persistence });
+    if (!found) return res.status(404).json({ error: `Incident ${id} was not found.` });
+    res.json({ id, status, persistence });
   });
 
   router.post('/attack-chains/correlate', async (req, res) => {
@@ -456,25 +542,7 @@ Provide a structured analysis including:
         });
       }
 
-      const fromAnomalies: CorrelatableEvent[] = (anomRes.data || []).map((row) => ({
-        id: row.id,
-        severity: row.severity,
-        event: row.event,
-        ip: row.ip,
-        asset: row.asset,
-        timestamp: row.timestamp,
-        observedAtIso: row.observed_at || row.created_at || new Date().toISOString(),
-        status: row.status,
-        confidence: row.confidence !== null && row.confidence !== undefined ? Number(row.confidence) : null,
-        payloadSnippet: row.payload_snippet || '',
-        geoOrigin: row.geo_origin || 'Unknown',
-        cveId: row.cve_id || undefined,
-        attackVector: row.attack_vector || undefined,
-        sourceType: row.source_type || 'manual',
-        srcPort: row.src_port || undefined,
-        destPort: row.dest_port || undefined,
-        proto: row.proto || undefined,
-      }));
+      const fromAnomalies: CorrelatableEvent[] = (anomRes.data || []).map(anomalyRowToEvent);
 
       const seenIds = new Set(fromAnomalies.map((e) => e.id));
       const fromSuricata: CorrelatableEvent[] = [];
@@ -509,14 +577,12 @@ Provide a structured analysis including:
       sourceEvents = [...fromAnomalies, ...fromSuricata];
     }
 
-    const incidents = buildAttackIncidents(sourceEvents);
-    let persistence = { persisted: false, target: 'supabase' as const, recordsWritten: 0 } as ReturnType<
-      typeof missingWriteClientStatus
-    >;
-
-    if (persist) {
-      persistence = await persistAttackIncidents(incidents);
-    }
+    const { incidents, persistence } = persist
+      ? await correlateIntoIncidents(sourceEvents)
+      : {
+          incidents: buildAttackIncidents(sourceEvents),
+          persistence: { persisted: false, target: 'supabase' as const, recordsWritten: 0 },
+        };
 
     res.status(!persist || persistence.persisted ? 200 : 207).json({
       incidents,

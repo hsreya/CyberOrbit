@@ -4,6 +4,7 @@ import {
   getSupabaseClients,
   missingWriteClientStatus,
 } from '../db/supabaseAdmin.ts';
+import { mapEventToMitre, tacticStage } from './mitre.ts';
 import type {
   AttackGraphNodeData,
   AttackIncident,
@@ -14,13 +15,6 @@ import type {
   PersistenceStatus,
   SeverityLevel,
 } from '../types.ts';
-
-interface MitreMapping {
-  tactic: string;
-  stageOrder: number;
-  techniqueId: string;
-  techniqueName: string;
-}
 
 const ASSET_METADATA: Record<string, { tier: string; criticality: number; subnet: string }> = {
   'gateway-01': { tier: 'edge', criticality: 4, subnet: '10.0.1.0/24' },
@@ -39,126 +33,6 @@ const SEVERITY_RANK: Record<SeverityLevel, number> = {
   HIGH: 3,
   CRITICAL: 4,
 };
-
-export function mapEventToMitre(ev: CorrelatableEvent): MitreMapping {
-  const text = `${ev.event} ${ev.attackVector || ''} ${ev.category || ''} ${ev.payloadSnippet}`.toLowerCase();
-
-  if (
-    text.includes('scan') ||
-    text.includes('recon') ||
-    text.includes('probe') ||
-    text.includes('syn') ||
-    text.includes('nmap') ||
-    text.includes('masscan')
-  ) {
-    return {
-      tactic: 'Reconnaissance',
-      stageOrder: 1,
-      techniqueId: text.includes('port') || text.includes('syn') ? 'T1046' : 'T1595',
-      techniqueName:
-        text.includes('port') || text.includes('syn')
-          ? 'Network Service Discovery'
-          : 'Active Scanning',
-    };
-  }
-
-  if (
-    text.includes('credential') ||
-    text.includes('brute') ||
-    text.includes('stuffing') ||
-    text.includes('ssh') ||
-    ev.destPort === 22
-  ) {
-    return {
-      tactic: 'Credential Access',
-      stageOrder: 2,
-      techniqueId: 'T1110',
-      techniqueName: 'Brute Force / Credential Stuffing',
-    };
-  }
-
-  if (
-    text.includes('sql') ||
-    text.includes('sqli') ||
-    text.includes('union select') ||
-    text.includes('exploit') ||
-    text.includes('rce') ||
-    text.includes('cve-')
-  ) {
-    return {
-      tactic: 'Initial Access',
-      stageOrder: 3,
-      techniqueId: 'T1190',
-      techniqueName: 'Exploit Public-Facing Application',
-    };
-  }
-
-  if (
-    text.includes('geo velocity') ||
-    text.includes('impossible travel') ||
-    text.includes('session hijack') ||
-    text.includes('token')
-  ) {
-    return {
-      tactic: 'Persistence / Valid Accounts',
-      stageOrder: 4,
-      techniqueId: 'T1078',
-      techniqueName: 'Valid Accounts',
-    };
-  }
-
-  if (
-    text.includes('beacon') ||
-    text.includes('c2') ||
-    text.includes('command and control') ||
-    text.includes('cobalt') ||
-    text.includes('dns tunnel') ||
-    (ev.destPort === 53 && text.includes('dns'))
-  ) {
-    return {
-      tactic: 'Command and Control',
-      stageOrder: 5,
-      techniqueId: 'T1071',
-      techniqueName: 'Application Layer Protocol',
-    };
-  }
-
-  if (
-    text.includes('exfil') ||
-    text.includes('outbound') ||
-    text.includes('data transfer') ||
-    text.includes('upload')
-  ) {
-    return {
-      tactic: 'Exfiltration',
-      stageOrder: 6,
-      techniqueId: 'T1041',
-      techniqueName: 'Exfiltration Over C2 Channel',
-    };
-  }
-
-  if (
-    text.includes('flood') ||
-    text.includes('ddos') ||
-    text.includes('amplification') ||
-    text.includes('ntp') ||
-    text.includes('exhaustion')
-  ) {
-    return {
-      tactic: 'Impact',
-      stageOrder: 7,
-      techniqueId: 'T1498',
-      techniqueName: 'Network Denial of Service',
-    };
-  }
-
-  return {
-    tactic: 'Discovery',
-    stageOrder: 2,
-    techniqueId: 'T1046',
-    techniqueName: 'Network Service Discovery',
-  };
-}
 
 function parseTimestampMs(ev: CorrelatableEvent): number {
   const isoParsed = Date.parse(ev.observedAtIso);
@@ -182,13 +56,14 @@ interface PairLinkScore {
   stageKind: 'observed' | 'inferred';
 }
 
-const CORRELATION_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
+export const CORRELATION_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
 const MIN_LINK_WEIGHT = 0.45;
 const MIN_SIGNAL_COUNT = 2;
 
 /**
  * Evaluates whether two events belong in the same causal chain.
- * Explicitly rejects grouping solely because two events share an IP.
+ * They must share a flow, a source, a pivot host, or the same alert on the same target.
+ * Closeness in time alone, or two different sources hitting one server, is not enough.
  */
 export function scoreEventPair(a: CorrelatableEvent, b: CorrelatableEvent): PairLinkScore {
   const tA = parseTimestampMs(a);
@@ -196,7 +71,15 @@ export function scoreEventPair(a: CorrelatableEvent, b: CorrelatableEvent): Pair
   const deltaMs = Math.abs(tB - tA);
   const sameFlow = Boolean(a.flowId && b.flowId && a.flowId === b.flowId);
 
-  if (deltaMs > CORRELATION_WINDOW_MS && !sameFlow) {
+  const [first, second] = tA <= tB ? [a, b] : [b, a];
+  const sameSource = a.ip === b.ip;
+  const pivot = !sameSource && first.asset === second.ip;
+  const sameAttackOnTarget = a.asset === b.asset && a.event === b.event;
+  const connected = sameFlow || sameSource || pivot || sameAttackOnTarget;
+  // A simulation must never become part of a real incident.
+  const mixesSimulation = (a.sourceType === 'simulated') !== (b.sourceType === 'simulated');
+
+  if (mixesSimulation || !connected || (deltaMs > CORRELATION_WINDOW_MS && !sameFlow)) {
     return {
       weight: 0,
       signals: [],
@@ -207,9 +90,6 @@ export function scoreEventPair(a: CorrelatableEvent, b: CorrelatableEvent): Pair
 
   const signals: string[] = [];
   let weight = 0;
-
-  const mitreA = mapEventToMitre(a);
-  const mitreB = mapEventToMitre(b);
 
   // 1. Temporal proximity (max 0.25)
   if (deltaMs <= 5 * 60 * 1000) {
@@ -224,7 +104,10 @@ export function scoreEventPair(a: CorrelatableEvent, b: CorrelatableEvent): Pair
   if (sameFlow) {
     weight += 0.3;
     signals.push(`Shared Suricata flow_id ${a.flowId}`);
-  } else if (a.ip === b.ip) {
+  } else if (pivot) {
+    weight += 0.25;
+    signals.push(`Target ${second.ip} later became a source`);
+  } else if (sameSource) {
     weight += 0.2;
     signals.push(`Shared source IP ${a.ip}`);
   }
@@ -244,23 +127,32 @@ export function scoreEventPair(a: CorrelatableEvent, b: CorrelatableEvent): Pair
   }
 
   // 4. Causal kill-chain tactic progression (max 0.25)
-  const orderedFirst = tA <= tB ? mitreA : mitreB;
-  const orderedSecond = tA <= tB ? mitreB : mitreA;
-  const stageDiff = orderedSecond.stageOrder - orderedFirst.stageOrder;
+  const firstMitre = mapEventToMitre(first);
+  const secondMitre = mapEventToMitre(second);
+  const firstStage = firstMitre && tacticStage(firstMitre.tactic);
+  const secondStage = secondMitre && tacticStage(secondMitre.tactic);
+  const stageDiff = firstStage && secondStage ? secondStage - firstStage : 0;
 
   let relationshipType = 'CORRELATED_ACTIVITY';
   let stageKind: 'observed' | 'inferred' = 'observed';
 
-  if (stageDiff > 0 && stageDiff <= 3 && deltaMs <= CORRELATION_WINDOW_MS) {
+  if (stageDiff > 0 && deltaMs <= CORRELATION_WINDOW_MS) {
     weight += 0.25;
     signals.push(
-      `Kill-chain progression (${orderedFirst.tactic} -> ${orderedSecond.tactic})`
+      `Kill-chain progression (${firstMitre!.tactic} -> ${secondMitre!.tactic})`
     );
     relationshipType = 'PROGRESSED_TO';
     stageKind = stageDiff === 1 ? 'observed' : 'inferred';
-  } else if (orderedFirst.tactic === orderedSecond.tactic && a.asset === b.asset) {
+  } else if (
+    a.asset === b.asset &&
+    (a.event === b.event || (firstMitre && firstMitre.tactic === secondMitre?.tactic))
+  ) {
     weight += 0.15;
-    signals.push(`Repeated ${orderedFirst.tactic} activity against ${a.asset}`);
+    signals.push(
+      a.event === b.event
+        ? `Same alert repeated against ${a.asset}`
+        : `Repeated ${firstMitre!.tactic} activity against ${a.asset}`
+    );
     relationshipType = 'REPEATED_TARGETING';
   }
 
@@ -283,8 +175,16 @@ export function scoreEventPair(a: CorrelatableEvent, b: CorrelatableEvent): Pair
   };
 }
 
+export interface BuildOptions {
+  /** Event ID to stored incident ID. Events of one stored incident always stay together. */
+  incidentOf?: Map<string, string>;
+  /** Picks the surviving ID when a group touches one or more stored incidents. */
+  chooseId?: (existingIds: string[]) => string;
+}
+
 export function buildAttackIncidents(
-  rawEvents: CorrelatableEvent[]
+  rawEvents: CorrelatableEvent[],
+  options: BuildOptions = {}
 ): AttackIncident[] {
   if (rawEvents.length === 0) return [];
 
@@ -294,7 +194,9 @@ export function buildAttackIncidents(
   // Build adjacency graph using multi-signal correlation threshold
   const n = events.length;
   const parent = Array.from({ length: n }, (_, i) => i);
-  const pairLinks: Array<{ i: number; j: number; score: PairLinkScore }> = [];
+  // Each event keeps only its strongest link to an earlier one: enough to explain the chain,
+  // without storing every pair when one source raises hundreds of alerts.
+  const bestLink: Array<{ i: number; j: number; score: PairLinkScore } | null> = Array(n).fill(null);
 
   const find = (x: number): number => {
     while (parent[x] !== x) {
@@ -314,10 +216,20 @@ export function buildAttackIncidents(
       const score = scoreEventPair(events[i], events[j]);
       if (score.weight >= MIN_LINK_WEIGHT && score.signals.length >= MIN_SIGNAL_COUNT) {
         unite(i, j);
-        pairLinks.push({ i, j, score });
+        const best = bestLink[j];
+        if (!best || score.weight >= best.score.weight) bestLink[j] = { i, j, score };
       }
     }
   }
+
+  const storedRoot = new Map<string, number>();
+  events.forEach((ev, i) => {
+    const stored = options.incidentOf?.get(ev.id);
+    if (!stored) return;
+    const root = storedRoot.get(stored);
+    if (root === undefined) storedRoot.set(stored, i);
+    else unite(root, i);
+  });
 
   // Group connected components
   const groups = new Map<number, number[]>();
@@ -332,10 +244,7 @@ export function buildAttackIncidents(
 
   for (const memberIndices of groups.values()) {
     const groupEvents = memberIndices.map((idx) => events[idx]);
-    const groupEventIds = new Set(groupEvents.map((e) => e.id));
-    const groupLinks = pairLinks.filter(
-      (l) => groupEventIds.has(events[l.i].id) && groupEventIds.has(events[l.j].id)
-    );
+    const groupLinks = memberIndices.flatMap((idx) => bestLink[idx] ?? []);
 
     const uniqueIps = Array.from(new Set(groupEvents.map((e) => e.ip)));
     const uniqueAssets = Array.from(new Set(groupEvents.map((e) => e.asset)));
@@ -346,10 +255,15 @@ export function buildAttackIncidents(
 
     for (const ev of groupEvents) {
       const m = mapEventToMitre(ev);
+      if (!m) continue;
       observedTacticsSet.add(m.tactic);
       const existing = mitreMap.get(m.techniqueId);
       if (existing) {
         existing.evidenceEventIds.push(ev.id);
+        if (m.basis === 'rule_metadata' && existing.basis !== m.basis) {
+          existing.basis = m.basis;
+          existing.evidence = m.evidence;
+        }
       } else {
         mitreMap.set(m.techniqueId, {
           techniqueId: m.techniqueId,
@@ -357,6 +271,8 @@ export function buildAttackIncidents(
           tactic: m.tactic,
           stageKind: 'observed',
           evidenceEventIds: [ev.id],
+          basis: m.basis,
+          evidence: m.evidence,
         });
       }
     }
@@ -383,7 +299,7 @@ export function buildAttackIncidents(
         groupLinks.length > 0
           ? groupLinks.reduce((s, l) => s + l.score.weight, 0) / groupLinks.length
           : 0.5;
-      const tacticBonus = Math.min(20, (observedTacticsSet.size - 1) * 10);
+      const tacticBonus = Math.min(20, Math.max(0, observedTacticsSet.size - 1) * 10);
       const volumeBonus = Math.min(15, (groupEvents.length - 1) * 5);
       correlationScore = Math.min(99, Math.round(avgWeight * 65 + tacticBonus + volumeBonus));
     }
@@ -403,14 +319,26 @@ export function buildAttackIncidents(
         ? 'simulated'
         : 'correlated';
 
-    const idSeed = `${groupEvents.map((e) => e.id).sort().join('|')}`;
-    const incidentId = `inc-${crypto.createHash('sha256').update(idSeed).digest('hex').slice(0, 10)}`;
+    const existingIds = [
+      ...new Set(groupEvents.flatMap((e) => options.incidentOf?.get(e.id) ?? [])),
+    ];
+    // A new incident is named after its first event, so retrying a failed save gives the same ID.
+    const incidentId =
+      existingIds.length > 0 && options.chooseId
+        ? options.chooseId(existingIds)
+        : `inc-${crypto.createHash('sha256').update(groupEvents[0].id).digest('hex').slice(0, 16)}`;
 
     const observedStages = Array.from(observedTacticsSet);
+    const assetText =
+      uniqueAssets.length > 3
+        ? `${uniqueAssets.slice(0, 3).join(', ')} +${uniqueAssets.length - 3} more`
+        : uniqueAssets.join(', ');
     const title =
       groupEvents.length === 1
         ? `${groupEvents[0].event} on ${uniqueAssets[0]}`
-        : `${observedStages.join(' → ')} Chain (${uniqueAssets.join(', ')})`;
+        : observedStages.length > 1
+        ? `${observedStages.join(' → ')} Chain (${assetText})`
+        : `${groupEvents.length} related alerts: ${observedStages[0] ?? groupEvents[0].event} (${assetText})`;
 
     const nodes: AttackGraphNodeData[] = [];
     const addedNodeIds = new Set<string>();
@@ -462,13 +390,14 @@ export function buildAttackIncidents(
         id: eventNodeId,
         nodeType: eventNodeType,
         label: ev.event,
-        subtitle: `${m.techniqueId} · ${ev.proto || 'TCP'}${ev.destPort ? `/${ev.destPort}` : ''}`,
+        subtitle: `${m?.techniqueId ?? 'No ATT&CK mapping'} · ${ev.proto || 'TCP'}${ev.destPort ? `/${ev.destPort}` : ''}`,
         severity: ev.severity,
-        mitreTechniqueId: m.techniqueId,
-        mitreTactic: m.tactic,
+        mitreTechniqueId: m?.techniqueId,
+        mitreTactic: m?.tactic,
         stageKind: 'observed',
         timestamp: observedAt,
         metadata: {
+          mitreEvidence: m?.evidence ?? 'Nothing in this alert supports a technique',
           payloadSnippet: ev.payloadSnippet,
           sourceType: ev.sourceType,
           confidence: ev.confidence,
@@ -486,8 +415,8 @@ export function buildAttackIncidents(
         targetLabel: ev.event,
         relationshipType: 'INITIATED',
         stageKind: 'observed',
-        mitreTechniqueId: m.techniqueId,
-        mitreTechniqueName: m.techniqueName,
+        mitreTechniqueId: m?.techniqueId,
+        mitreTechniqueName: m?.techniqueName,
         evidenceSummary: `Observed ${ev.sourceType} event from ${ev.ip}${ev.srcPort ? `:${ev.srcPort}` : ''} (${ev.payloadSnippet.slice(0, 120)})`,
         evidenceRefs: [ev.id],
         correlationWeight: 1,
@@ -506,8 +435,8 @@ export function buildAttackIncidents(
         targetLabel: ev.asset,
         relationshipType: 'TARGETED',
         stageKind: 'observed',
-        mitreTechniqueId: m.techniqueId,
-        mitreTechniqueName: m.techniqueName,
+        mitreTechniqueId: m?.techniqueId,
+        mitreTechniqueName: m?.techniqueName,
         evidenceSummary: `Target asset ${ev.asset}${ev.destPort ? ` port ${ev.destPort}` : ''} impacted (${ev.severity})`,
         evidenceRefs: [ev.id],
         correlationWeight: 1,
@@ -526,8 +455,8 @@ export function buildAttackIncidents(
         targetLabel: title,
         relationshipType: 'CORRELATED_TO_INCIDENT',
         stageKind: 'observed',
-        mitreTechniqueId: m.techniqueId,
-        mitreTechniqueName: m.techniqueName,
+        mitreTechniqueId: m?.techniqueId,
+        mitreTechniqueName: m?.techniqueName,
         evidenceSummary: `Asset ${ev.asset} associated with ${ev.event} in incident ${incidentId}`,
         evidenceRefs: [ev.id],
         correlationWeight: Number((correlationScore / 100).toFixed(2)),
@@ -540,13 +469,13 @@ export function buildAttackIncidents(
         timestamp: observedAt,
         eventId: ev.id,
         title: ev.event,
-        category: ev.category || ev.attackVector || m.tactic,
+        category: ev.category || ev.attackVector || m?.tactic || 'Unclassified',
         srcIp: ev.ip,
         asset: ev.asset,
         severity: ev.severity,
         stageKind: 'observed',
-        mitreTechniqueId: m.techniqueId,
-        mitreTactic: m.tactic,
+        mitreTechniqueId: m?.techniqueId,
+        mitreTactic: m?.tactic,
         evidenceSummary: ev.payloadSnippet,
         sourceType: ev.sourceType,
       });
@@ -567,7 +496,7 @@ export function buildAttackIncidents(
 
       if (link.score.stageKind === 'inferred') {
         inferredStagesSet.add(
-          `Inferred progression: ${mFirst.tactic} -> ${mSecond.tactic}`
+          `Inferred progression: ${mFirst?.tactic} -> ${mSecond?.tactic}`
         );
       }
 
@@ -582,8 +511,8 @@ export function buildAttackIncidents(
         targetLabel: secondEv.event,
         relationshipType: link.score.relationshipType,
         stageKind: link.score.stageKind,
-        mitreTechniqueId: mSecond.techniqueId,
-        mitreTechniqueName: mSecond.techniqueName,
+        mitreTechniqueId: mSecond?.techniqueId,
+        mitreTechniqueName: mSecond?.techniqueName,
         evidenceSummary: link.score.signals.join('; '),
         evidenceRefs: [firstEv.id, secondEv.id],
         correlationWeight: link.score.weight,
@@ -598,7 +527,7 @@ export function buildAttackIncidents(
     const summary =
       groupEvents.length === 1
         ? `Single observed event (${groupEvents[0].event}) from ${uniqueIps[0]} targeting ${uniqueAssets[0]}. Correlation score remains low (${correlationScore}/100) pending corroborating events.`
-        : `Correlated ${groupEvents.length} events across ${uniqueIps.length} source IP(s) and ${uniqueAssets.length} asset(s). Observed tactics: ${observedStages.join(', ')}.${
+        : `Correlated ${groupEvents.length} events across ${uniqueIps.length} source IP(s) and ${uniqueAssets.length} asset(s). Observed tactics: ${observedStages.join(', ') || 'none identified'}.${
             inferredStagesSet.size > 0
               ? ` Inferred transitions: ${Array.from(inferredStagesSet).join('; ')}.`
               : ''
@@ -608,7 +537,7 @@ export function buildAttackIncidents(
       id: incidentId,
       title,
       summary,
-      status: groupEvents.every((e) => e.status === 'MITIGATED') ? 'CONTAINED' : 'OPEN',
+      status: 'OPEN', // only an analyst moves an incident out of OPEN
       severity,
       correlationScore,
       mlConfidence,
@@ -647,7 +576,7 @@ export async function persistAttackIncidents(
     id: inc.id,
     title: inc.title,
     summary: inc.summary,
-    status: inc.status,
+    // status is left out on purpose: new rows default to OPEN and existing ones keep the analyst's choice
     severity: inc.severity,
     correlation_score: inc.correlationScore,
     ml_confidence: inc.mlConfidence,
@@ -736,21 +665,28 @@ export async function fetchPersistedAttackChains(): Promise<{
     };
   }
 
-  const { data: relRows, error: relErr } = await readClient
-    .from('incident_relationships')
-    .select('*')
-    .order('observed_at', { ascending: true })
-    .limit(500);
-
-  if (relErr) {
-    return {
-      incidents: [],
-      persistence: formatSupabaseError(relErr, 'Failed to read incident_relationships from Supabase'),
-    };
+  const relRows: Array<Record<string, any>> = [];
+  const incidentIds = (incidentRows || []).map((r) => r.id);
+  for (let page = 0; page < 5 && incidentIds.length > 0; page += 1) {
+    const { data, error } = await readClient
+      .from('incident_relationships')
+      .select('*')
+      .in('incident_id', incidentIds)
+      .order('observed_at', { ascending: false })
+      .range(page * 1000, page * 1000 + 999);
+    if (error) {
+      return {
+        incidents: [],
+        persistence: formatSupabaseError(error, 'Failed to read incident_relationships from Supabase'),
+      };
+    }
+    relRows.push(...(data || []));
+    if ((data || []).length < 1000) break;
   }
+  relRows.reverse(); // newest pages first when limited, but shown oldest to newest
 
   const edgesByIncident = new Map<string, AttackRelationshipEdge[]>();
-  for (const row of relRows || []) {
+  for (const row of relRows) {
     const edge: AttackRelationshipEdge = {
       id: row.id,
       incidentId: row.incident_id,

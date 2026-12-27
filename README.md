@@ -119,6 +119,12 @@ Add your Gemini API key:
 GEMINI_API_KEY="your-gemini-api-key-here"
 ```
 
+Generate an access token (PowerShell) and add it to `.env.local`. The dashboard asks for it before any action that writes data:
+```powershell
+Add-Content .env.local ("`nCYBERORBIT_API_TOKEN=" + (node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"))
+```
+See `.env.example` for the Supabase, Suricata and threat intelligence settings. Run the files in `supabase/migrations` in order in the Supabase SQL Editor.
+
 ### 5. Start the Development Server
 ```bash
 npm run dev
@@ -134,6 +140,7 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | `npm run dev` | Starts the Express server with Vite middleware in development mode |
 | `npm run build` | Compiles client assets (`vite build`) and bundles server (`esbuild`) into `dist/` |
 | `npm start` | Runs the compiled production server from `dist/server.cjs` |
+| `npm test` | Runs the tests against an in-memory database; never touches Supabase |
 | `npm run lint` | Runs `tsc --noEmit` to validate all TypeScript types |
 
 ---
@@ -142,9 +149,20 @@ Open your browser at `http://localhost:3000` to interact with the command center
 
 | Route | Method | Description |
 | :--- | :--- | :--- |
+| `/api/telemetry/live` | `GET` | Last hour of stored Suricata traffic, alert counts and sensor health |
+| `/api/attack-chains` | `GET` | Stored incidents with their timeline, graph and MITRE evidence |
+| `/api/incidents/:id/status` | `POST` | Records an analyst's status for an incident |
+| `/api/threat-intel/status` | `GET` | Which reputation sources are set up |
+| `/api/threat-intel/indicators` | `GET` | Public addresses and domains in stored Suricata records, with saved answers |
+| `/api/threat-intel/lookup` | `POST` | Checks one public IP or domain with AbuseIPDB, VirusTotal and OTX |
+| `/api/flows` | `GET` | Most recent stored Suricata flows |
 | `/api/copilot` | `POST` | Interacts with Orbit AI (Gemini 3.6 Flash) with context-aware SOC system prompts |
 | `/api/simulate-attack` | `POST` | Synthesizes complex multi-vector cyber attack scenarios and telemetry |
 | `/api/analyze-packet` | `POST` | Deep payload and IOC analysis for detected anomaly events |
+
+---
+
+All `POST` endpoints require `Authorization: Bearer <CYBERORBIT_API_TOKEN>`.
 
 ---
 

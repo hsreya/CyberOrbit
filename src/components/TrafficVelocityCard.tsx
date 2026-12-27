@@ -7,12 +7,15 @@ interface TrafficVelocityCardProps {
   data: TrafficPoint[];
   onToggleLive: () => void;
   isLive: boolean;
+  /** Unit of the rate series when showing live data; undefined in demo mode. */
+  liveUnit?: string;
 }
 
 export const TrafficVelocityCard: React.FC<TrafficVelocityCardProps> = ({
   data,
   onToggleLive,
   isLive,
+  liveUnit,
 }) => {
   const [metricKey, setMetricKey] = useState<'throughputGbps' | 'activeFlows' | 'threatRequests'>('throughputGbps');
 
@@ -24,7 +27,9 @@ export const TrafficVelocityCard: React.FC<TrafficVelocityCardProps> = ({
             Traffic Velocity
           </h2>
           <p className="text-xs text-[#6c8582] mt-0.5 m-0">
-            Inbound request volume per second · Last 60 Minutes
+            {liveUnit
+              ? 'Completed Suricata flows in 5-minute steps · Last 60 Minutes'
+              : 'Inbound request volume per second · Last 60 Minutes'}
           </p>
         </div>
 
@@ -39,7 +44,7 @@ export const TrafficVelocityCard: React.FC<TrafficVelocityCardProps> = ({
                   : 'text-[#6c8582] hover:text-[#253835]'
               }`}
             >
-              Gbps
+              {liveUnit ?? 'Gbps'}
             </button>
             <button
               onClick={() => setMetricKey('activeFlows')}
@@ -59,11 +64,11 @@ export const TrafficVelocityCard: React.FC<TrafficVelocityCardProps> = ({
                   : 'text-[#6c8582] hover:text-[#253835]'
               }`}
             >
-              Threats
+              {liveUnit ? 'Alerts' : 'Threats'}
             </button>
           </div>
 
-          <button
+          {!liveUnit && <button
             onClick={onToggleLive}
             title={isLive ? 'Pause Live Stream' : 'Resume Live Stream'}
             className={`px-3 py-1.5 rounded-full text-[11px] font-bold border-none cursor-pointer flex items-center gap-1.5 transition-all ${
@@ -71,8 +76,8 @@ export const TrafficVelocityCard: React.FC<TrafficVelocityCardProps> = ({
             }`}
           >
             <RefreshCw className={`w-3 h-3 ${isLive ? 'animate-spin' : ''}`} />
-            <span>{isLive ? 'REAL-TIME' : 'PAUSED'}</span>
-          </button>
+            <span>{isLive ? 'SIMULATING' : 'PAUSED'}</span>
+          </button>}
         </div>
       </div>
 

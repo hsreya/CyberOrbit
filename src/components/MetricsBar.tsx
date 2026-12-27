@@ -1,7 +1,69 @@
 import React from 'react';
 import { Zap, Radio, AlertTriangle, ShieldCheck, TrendingUp, TrendingDown } from 'lucide-react';
 
+export interface LiveMetrics {
+  throughput: string | null;
+  unit: string;
+  activeFlows: number | null;
+  unreviewed: number | null;
+  reviewed: number | null;
+  sensorStatus: string | null;
+  truncated: boolean;
+}
+
+const LiveMetricsBar: React.FC<{ metrics: LiveMetrics }> = ({ metrics: m }) => {
+  const online = m.sensorStatus === 'healthy';
+  const cards = [
+    {
+      label: 'Average Traffic',
+      value: m.throughput ?? '—',
+      suffix: m.throughput === null ? '' : m.unit,
+      note: m.truncated ? 'last hour, partial count' : 'completed flows, last hour',
+      icon: <Zap className="w-5 h-5 text-[#d49b28]" />,
+    },
+    {
+      label: 'Active Flows',
+      value: m.activeFlows?.toLocaleString() ?? '—',
+      suffix: '',
+      note: 'from the latest Suricata report',
+      icon: <Radio className="w-5 h-5 text-[#d49b28]" />,
+    },
+    {
+      label: 'Unreviewed Alerts',
+      value: m.unreviewed?.toLocaleString() ?? '—',
+      suffix: '',
+      note: `${m.reviewed ?? '—'} reviewed`,
+      icon: <AlertTriangle className="w-5 h-5 text-[#d94b4b]" />,
+    },
+    {
+      label: 'Sensor',
+      value: m.sensorStatus ? m.sensorStatus.toUpperCase() : '—',
+      suffix: '',
+      note: online ? 'Suricata is writing events' : 'monitoring may be incomplete',
+      icon: <ShieldCheck className={`w-5 h-5 ${online ? 'text-[#2d9d78]' : 'text-[#d94b4b]'}`} />,
+    },
+  ];
+  return (
+    <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {cards.map((c) => (
+        <div key={c.label} className="bg-white p-5 rounded-3xl border border-[#d4deda] shadow-sm">
+          <div className="flex justify-between items-start mb-4">
+            <div className="text-[10px] font-bold text-[#6c8582] uppercase tracking-wider">{c.label}</div>
+            {c.icon}
+          </div>
+          <div className="text-2xl font-black text-[#253835]">
+            {c.value}
+            {c.suffix && <span className="text-sm font-medium text-[#6c8582] ml-1">{c.suffix}</span>}
+          </div>
+          <div className="text-[10px] text-[#6c8582] mt-1.5">{c.note}</div>
+        </div>
+      ))}
+    </section>
+  );
+};
+
 interface MetricsBarProps {
+  live?: LiveMetrics | null;
   throughput: string;
   activeFlows: number;
   threatsCount: number;
@@ -9,11 +71,13 @@ interface MetricsBarProps {
 }
 
 export const MetricsBar: React.FC<MetricsBarProps> = ({
+  live,
   throughput,
   activeFlows,
   threatsCount,
   mitigatedCount,
 }) => {
+  if (live) return <LiveMetricsBar metrics={live} />;
   return (
     <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
       {/* Card 1: Throughput */}

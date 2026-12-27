@@ -1,235 +1,288 @@
-import React, { useState } from 'react';
-import { Search, ShieldAlert, Globe, Database, Download, AlertTriangle, CheckCircle } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Database, Download, ExternalLink, Search, ShieldAlert } from 'lucide-react';
+import type {
+  ObservedIndicator,
+  ThreatCacheStatus,
+  ThreatProviderResult,
+  ThreatProviderStatus,
+  ThreatReport,
+} from '../types';
+import { lookupThreat, toStixBundle, VERDICT_LABEL, VERDICT_STYLE } from '../lib/threatIntel';
 
-interface ThreatRecord {
-  ip: string;
-  riskScore: number;
-  country: string;
-  asn: string;
-  org: string;
-  category: string;
-  reportsCount: number;
-  lastSeen: string;
-  botnetFamily: string;
-}
+const CARD = 'bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm';
+const TH = 'text-left py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase';
+
+const Verdict: React.FC<{ verdict: ThreatReport['verdict'] }> = ({ verdict }) => (
+  <span
+    className={`inline-block text-[11px] font-extrabold px-2.5 py-1 rounded-full whitespace-nowrap ${VERDICT_STYLE[verdict]}`}
+  >
+    {VERDICT_LABEL[verdict]}
+  </span>
+);
+
+const SourceCard: React.FC<{ result: ThreatProviderResult }> = ({ result }) => (
+  <section className="bg-[#f7faf9] rounded-2xl p-4 border border-[#d4deda] text-xs text-[#253835]">
+    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+      <h4 className="font-bold text-sm m-0">{result.name}</h4>
+      {result.verdict && <Verdict verdict={result.verdict} />}
+    </div>
+    <p className="m-0 mb-2">{result.summary}</p>
+    {result.error && <p className="m-0 mb-2 font-bold text-[#8a5f0f]">{result.error}</p>}
+    {result.retryAt && (
+      <p className="m-0 mb-2">Try again after {new Date(result.retryAt).toLocaleTimeString()}.</p>
+    )}
+    {result.facts.length > 0 && (
+      <dl className="m-0 mb-2 flex flex-col gap-1.5">
+        {result.facts.map((f) => (
+          <div key={f.label}>
+            <dt className="text-[11px] text-[#6c8582]">{f.label}</dt>
+            <dd className="m-0 break-words min-w-0">{f.value}</dd>
+          </div>
+        ))}
+      </dl>
+    )}
+    {result.checkedAt && (
+      <p className="m-0 text-[11px] text-[#6c8582]">
+        Checked {new Date(result.checkedAt).toLocaleString()}
+        {result.cached ? ' (saved answer)' : ''}
+      </p>
+    )}
+    {result.status !== 'not_supported' && (
+      <a
+        href={result.link}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1 mt-1 text-[11px] text-[#1565a8]"
+      >
+        Open in {result.name} <ExternalLink className="w-3 h-3" />
+      </a>
+    )}
+  </section>
+);
 
 export const ThreatIntelView: React.FC = () => {
-  const [searchIp, setSearchIp] = useState('185.220.101.42');
-  const [activeRecord, setActiveRecord] = useState<ThreatRecord>({
-    ip: '185.220.101.42',
-    riskScore: 96,
-    country: 'Germany (DE)',
-    asn: 'AS202425',
-    org: 'Tor Exit Infrastructure Services',
-    category: 'Known Botnet Command & Control',
-    reportsCount: 1420,
-    lastSeen: '1 minute ago',
-    botnetFamily: 'Mirai.v3 / HTTP Flood Variant',
-  });
+  const [query, setQuery] = useState('');
+  const [report, setReport] = useState<ThreatReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [sources, setSources] = useState<ThreatProviderStatus[]>([]);
+  const [observed, setObserved] = useState<ObservedIndicator[] | null>(null);
+  const [observedError, setObservedError] = useState<string | null>(null);
+  const [cache, setCache] = useState<ThreatCacheStatus | null>(null);
 
-  const sampleThreats: ThreatRecord[] = [
-    {
-      ip: '185.220.101.42',
-      riskScore: 96,
-      country: 'Germany (DE)',
-      asn: 'AS202425',
-      org: 'Tor Exit Infrastructure Services',
-      category: 'Known Botnet Command & Control',
-      reportsCount: 1420,
-      lastSeen: '1 minute ago',
-      botnetFamily: 'Mirai.v3 / HTTP Flood Variant',
-    },
-    {
-      ip: '45.155.205.91',
-      riskScore: 89,
-      country: 'Russia (RU)',
-      asn: 'AS48282',
-      org: 'VDSina Hosting Proxy',
-      category: 'SYN Flood / Transport Exhaustion',
-      reportsCount: 840,
-      lastSeen: '5 minutes ago',
-      botnetFamily: 'Satori DDoS Bot',
-    },
-    {
-      ip: '91.199.118.17',
-      riskScore: 91,
-      country: 'Romania (RO)',
-      asn: 'AS12302',
-      org: 'VPS Provider Network',
-      category: 'Credential Stuffing Node',
-      reportsCount: 1120,
-      lastSeen: '12 minutes ago',
-      botnetFamily: 'BruteX Scanner',
-    },
-    {
-      ip: '194.26.29.114',
-      riskScore: 99,
-      country: 'Ukraine (UA)',
-      asn: 'AS3214',
-      org: 'Datacenter Transit LLC',
-      category: 'SQLi & Zero-Day Exploiter',
-      reportsCount: 2310,
-      lastSeen: '20 minutes ago',
-      botnetFamily: 'Cobalt Strike Beacon Probe',
-    },
-  ];
-
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    const found = sampleThreats.find((t) => t.ip.includes(searchIp.trim()));
-    if (found) {
-      setActiveRecord(found);
-    } else {
-      setActiveRecord({
-        ip: searchIp,
-        riskScore: Math.floor(Math.random() * 40 + 50),
-        country: 'United States (US)',
-        asn: 'AS13335',
-        org: 'Cloudflare Proxy Network',
-        category: 'Suspicious Rate Spike',
-        reportsCount: Math.floor(Math.random() * 200 + 10),
-        lastSeen: 'Just now',
-        botnetFamily: 'Generic Crawler Probe',
-      });
+  const load = useCallback(async () => {
+    try {
+      const [status, seen] = await Promise.all([
+        fetch('/api/threat-intel/status').then((r) => r.json()),
+        fetch('/api/threat-intel/indicators').then((r) => r.json()),
+      ]);
+      setSources(status.providers || []);
+      setObserved(seen.error ? null : seen.indicators);
+      setObservedError(seen.error || null);
+      setCache(seen.cache || null);
+    } catch {
+      setObservedError('Stored records could not be loaded: server not reachable.');
     }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const lookup = async (indicator: string) => {
+    if (busy || !indicator.trim()) return;
+    setBusy(indicator);
+    setError(null);
+    setReport(null);
+    const reply = await lookupThreat(indicator);
+    if (reply.report) {
+      setReport(reply.report);
+      await load();
+    } else {
+      setError(reply.error);
+    }
+    setBusy(null);
+  };
+
+  const missingKeys = sources.filter((s) => !s.configured);
+  const stix = toStixBundle(observed || []);
+
+  const exportStix = () => {
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(stix, null, 2)], { type: 'application/stix+json' })
+    );
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cyberorbit-indicators-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Search Input Banner */}
-      <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm">
+      <div className={CARD}>
         <h2 className="font-display text-lg font-extrabold text-[#253835] mb-1 flex items-center gap-2 m-0">
           <ShieldAlert className="w-5 h-5 text-[#d49b28]" />
-          <span>Threat Intelligence & IP Reputation Vault</span>
+          <span>Threat Intelligence Lookup</span>
         </h2>
         <p className="text-xs text-[#6c8582] mb-4 mt-1">
-          Query global threat intelligence feeds, ASN reputations, and active botnet signatures.
+          Checks a public IP address or domain with outside sources. What you enter is sent to them. Private
+          addresses are never sent.
         </p>
 
-        <form onSubmit={handleSearch} className="flex gap-3">
-          <div className="flex-1 flex items-center gap-2 bg-[#f0f5f3] px-4 py-2.5 rounded-full border border-[#d4deda]">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            lookup(query);
+          }}
+          className="flex flex-wrap gap-3"
+        >
+          <div className="flex-1 min-w-[220px] flex items-center gap-2 bg-[#f0f5f3] px-4 py-2.5 rounded-full border border-[#d4deda]">
             <Search className="w-4 h-4 text-[#6c8582]" />
             <input
               type="text"
-              value={searchIp}
-              onChange={(e) => setSearchIp(e.target.value)}
-              placeholder="Enter IP address (e.g. 185.220.101.42 or 45.155.205.91)..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="IP address or domain"
+              placeholder="IP address or domain"
               className="w-full bg-transparent border-none outline-none text-xs text-[#253835] font-mono-code"
             />
           </div>
           <button
             type="submit"
-            className="bg-[#d49b28] hover:bg-[#b8821a] text-white px-6 py-2.5 rounded-full font-bold text-xs border-none cursor-pointer transition-colors"
+            disabled={busy !== null || !query.trim()}
+            className="bg-[#334d4a] hover:bg-[#253835] text-white px-6 py-2.5 rounded-full font-bold text-xs border-none cursor-pointer disabled:opacity-50"
           >
-            Lookup IP
+            {busy ? 'Checking…' : 'Look up'}
           </button>
         </form>
+
+        {busy && (
+          <p role="status" className="text-xs text-[#253835] mt-3 mb-0">
+            Asking the sources. Heavily reported addresses can take up to 25 seconds.
+          </p>
+        )}
+        {missingKeys.length > 0 && (
+          <p className="text-xs text-[#253835] mt-3 mb-0">
+            Not set up: {missingKeys.map((s) => `${s.name} (${s.keyName})`).join(', ')}. Add the key to .env.local and
+            restart the server.
+          </p>
+        )}
+        {cache && !cache.persisted && cache.error && (
+          <p className="text-xs text-[#253835] mt-2 mb-0">
+            {cache.error} {cache.hint}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="text-xs font-bold text-[#b33636] mt-3 mb-0">
+            {error}
+          </p>
+        )}
       </div>
 
-      {/* Lookup Detail Card */}
-      <div className="bg-[#334d4a] text-white rounded-[32px] p-6 border border-white/10 shadow-xl">
-        <div className="flex flex-wrap justify-between items-start gap-4 mb-6">
-          <div>
-            <span className="text-[10px] font-bold tracking-widest text-[#d49b28] uppercase block mb-1">
-              LOOKUP RESULT
-            </span>
-            <h3 className="font-mono-code text-3xl font-extrabold text-white m-0">
-              {activeRecord.ip}
-            </h3>
-            <span className="text-xs text-white/70 block mt-1">
-              {activeRecord.org} ({activeRecord.asn})
-            </span>
+      {report && (
+        <div className={CARD} aria-live="polite">
+          <div className="flex flex-wrap items-center gap-3 mb-1">
+            <h3 className="font-mono-code text-xl font-extrabold text-[#253835] m-0 break-all">{report.indicator}</h3>
+            <Verdict verdict={report.verdict} />
           </div>
-
-          <div className="bg-white/10 px-5 py-3 rounded-2xl border border-white/10 text-right">
-            <span className="text-[10px] font-bold text-[#d49b28] uppercase block">
-              REPUTATION RISK SCORE
-            </span>
-            <span className="font-display text-3xl font-extrabold text-[#d94b4b]">
-              {activeRecord.riskScore}/100
-            </span>
-            <small className="text-[10px] text-white/60 block">CRITICAL MALICIOUS</small>
+          <p className="text-xs text-[#253835] mt-1 mb-4">{report.reason}</p>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+            {report.providers.map((p) => (
+              <SourceCard key={p.provider} result={p} />
+            ))}
           </div>
+          <details className="text-xs text-[#6c8582] mt-4">
+            <summary className="cursor-pointer">How the label is chosen</summary>
+            <p className="mb-0">
+              The most serious answer wins, and scores are never combined. Malicious: AbuseIPDB confidence of 75% or
+              more, or 3 or more VirusTotal vendors. Suspicious: AbuseIPDB 25% to 74%, 1 or 2 VirusTotal vendors, or an
+              OTX community report. The VirusTotal cut-offs are CyberOrbit's own choice.
+            </p>
+          </details>
         </div>
+      )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-white/5 p-4 rounded-xl border border-white/10 text-xs">
-          <div>
-            <span className="text-white/50 block text-[10px] uppercase font-bold">Category</span>
-            <span className="font-bold text-[#d49b28]">{activeRecord.category}</span>
-          </div>
-          <div>
-            <span className="text-white/50 block text-[10px] uppercase font-bold">Country</span>
-            <span className="font-medium text-white">{activeRecord.country}</span>
-          </div>
-          <div>
-            <span className="text-white/50 block text-[10px] uppercase font-bold">Botnet Family</span>
-            <span className="font-mono-code text-white">{activeRecord.botnetFamily}</span>
-          </div>
-          <div>
-            <span className="text-white/50 block text-[10px] uppercase font-bold">Total Abuse Reports</span>
-            <span className="font-bold text-white">{activeRecord.reportsCount.toLocaleString()}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Global IOC Threat Database Table */}
-      <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm">
-        <div className="flex justify-between items-center mb-4">
-          <div className="font-display text-base font-extrabold text-[#253835] flex items-center gap-2">
+      <div className={CARD}>
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-2">
+          <h3 className="font-display text-base font-extrabold text-[#253835] flex items-center gap-2 m-0">
             <Database className="w-4 h-4 text-[#d49b28]" />
-            <span>Active Indicators of Compromise (IOC Vault)</span>
-          </div>
+            <span>Seen on Your Network</span>
+          </h3>
           <button
-            onClick={() => alert('Exporting IOC database as STIX / JSON feed...')}
-            className="bg-[#dce3e0] hover:bg-[#c2ceca] text-[#253835] px-4 py-2 rounded-full font-bold text-xs border-none cursor-pointer flex items-center gap-1.5 transition-colors"
+            onClick={exportStix}
+            disabled={stix.objects.length === 0}
+            title={stix.objects.length === 0 ? 'Nothing in this list has been flagged' : undefined}
+            className="bg-[#dce3e0] hover:bg-[#c2ceca] text-[#253835] px-4 py-2 rounded-full font-bold text-xs border-none cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Export STIX 2.1</span>
+            <span>Export flagged (STIX 2.1)</span>
           </button>
         </div>
+        <p className="text-xs text-[#6c8582] mt-0 mb-3">
+          Public addresses and domains in stored Suricata records. Being listed here does not mean something is wrong.
+          Nothing is sent out until you choose Check.
+        </p>
 
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-[#d4deda]">
-                <th className="text-left py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">
-                  INDICATOR (IP)
-                </th>
-                <th className="text-left py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">
-                  RISK SCORE
-                </th>
-                <th className="text-left py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">
-                  ASN / ORG
-                </th>
-                <th className="text-left py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">
-                  THREAT CLASSIFICATION
-                </th>
-                <th className="text-right py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">
-                  ACTION
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {sampleThreats.map((item) => (
-                <tr
-                  key={item.ip}
-                  onClick={() => setActiveRecord(item)}
-                  className="border-b border-[#edf2f0] hover:bg-[#f0f5f3] cursor-pointer"
-                >
-                  <td className="py-3 px-3 font-mono-code font-bold text-[#334d4a]">{item.ip}</td>
-                  <td className="py-3 px-3 font-extrabold text-[#d94b4b]">{item.riskScore}/100</td>
-                  <td className="py-3 px-3 text-[#6c8582]">{item.asn} - {item.org}</td>
-                  <td className="py-3 px-3 font-semibold text-[#253835]">{item.category}</td>
-                  <td className="py-3 px-3 text-right">
-                    <button className="bg-[#d49b28] hover:bg-[#b8821a] text-white px-3 py-1 rounded-full text-[11px] font-bold border-none cursor-pointer">
-                      Inspect
-                    </button>
-                  </td>
+        {observedError ? (
+          <p role="alert" className="text-xs font-bold text-[#b33636] m-0">
+            {observedError}
+          </p>
+        ) : observed === null ? (
+          <p className="text-xs text-[#6c8582] m-0">Loading…</p>
+        ) : observed.length === 0 ? (
+          <p className="text-xs text-[#6c8582] m-0">No public addresses or domains have been recorded yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-[#d4deda]">
+                  <th className={TH}>Address or domain</th>
+                  <th className={TH}>Alerts</th>
+                  <th className={TH}>Connections</th>
+                  <th className={TH}>Last seen</th>
+                  <th className={TH}>Reputation</th>
+                  <th className={TH}>
+                    <span className="sr-only">Action</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {observed.map((item) => (
+                  <tr key={item.indicator} className="border-b border-[#edf2f0]">
+                    <td className="py-3 px-3 font-mono-code font-bold text-[#334d4a] break-all">{item.indicator}</td>
+                    <td className="py-3 px-3">
+                      {item.alertCount}
+                      {item.maxSeverity ? ` (${item.maxSeverity})` : ''}
+                    </td>
+                    <td className="py-3 px-3">{item.eventCount}</td>
+                    <td className="py-3 px-3 whitespace-nowrap">{new Date(item.lastSeen).toLocaleString()}</td>
+                    <td className="py-3 px-3">
+                      {item.report ? (
+                        <Verdict verdict={item.report.verdict} />
+                      ) : (
+                        <span className="text-[#6c8582]">Not checked</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      <button
+                        onClick={() => {
+                          setQuery(item.indicator);
+                          lookup(item.indicator);
+                        }}
+                        disabled={busy !== null}
+                        aria-label={`${item.report ? 'View' : 'Check'} ${item.indicator}`}
+                        className="bg-[#334d4a] hover:bg-[#253835] text-white px-3 py-1 rounded-full text-[11px] font-bold border-none cursor-pointer disabled:opacity-50"
+                      >
+                        {busy === item.indicator ? 'Checking…' : item.report ? 'View' : 'Check'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
