@@ -7,6 +7,7 @@ import type {
   ThreatProviderStatus,
   ThreatReport,
 } from '../types';
+import { apiGet, TOKEN_SAVED_EVENT } from '../lib/api';
 import { lookupThreat, toStixBundle, VERDICT_LABEL, VERDICT_STYLE } from '../lib/threatIntel';
 
 const CARD = 'bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm';
@@ -73,8 +74,8 @@ export const ThreatIntelView: React.FC = () => {
   const load = useCallback(async () => {
     try {
       const [status, seen] = await Promise.all([
-        fetch('/api/threat-intel/status').then((r) => r.json()),
-        fetch('/api/threat-intel/indicators').then((r) => r.json()),
+        apiGet('/api/threat-intel/status').then((r) => r.json()),
+        apiGet('/api/threat-intel/indicators').then((r) => r.json()),
       ]);
       setSources(status.providers || []);
       setObserved(seen.error ? null : seen.indicators);
@@ -87,6 +88,8 @@ export const ThreatIntelView: React.FC = () => {
 
   useEffect(() => {
     load();
+    window.addEventListener(TOKEN_SAVED_EVENT, load);
+    return () => window.removeEventListener(TOKEN_SAVED_EVENT, load);
   }, [load]);
 
   const lookup = async (indicator: string) => {

@@ -39,7 +39,7 @@ const LiveMetricsBar: React.FC<{ metrics: LiveMetrics }> = ({ metrics: m }) => {
       label: 'Sensor',
       value: m.sensorStatus ? m.sensorStatus.toUpperCase() : '—',
       suffix: '',
-      note: online ? 'Suricata is writing events' : 'monitoring may be incomplete',
+      note: online ? 'Suricata is writing events' : m.sensorStatus === 'locked' ? 'enter the access token to see it' : 'monitoring may be incomplete',
       icon: <ShieldCheck className={`w-5 h-5 ${online ? 'text-[#2d9d78]' : 'text-[#d94b4b]'}`} />,
     },
   ];

@@ -8,7 +8,7 @@ import { DemoNotice, SensorNotice } from './components/DataNotice';
 import { LiveFlowsPanel } from './components/LiveFlowsPanel';
 import { apiPost } from './lib/api';
 import { useLiveTelemetry } from './lib/useLiveTelemetry';
-import { testSupabaseConnection, type SupabaseConnectionResult } from './lib/supabase';
+import { checkHealth, type DatabaseHealth } from './lib/health';
 import {
   NavigationTab,
   Operator,
@@ -62,7 +62,7 @@ export default function App() {
 
   // API & Database Health State
   const [apiHealthy, setApiHealthy] = useState<boolean | null>(null);
-  const [dbHealth, setDbHealth] = useState<SupabaseConnectionResult | null>(null);
+  const [dbHealth, setDbHealth] = useState<DatabaseHealth | null>(null);
 
   // Telemetry Collections
   const [trafficData, setTrafficData] = useState<TrafficPoint[]>(INITIAL_TRAFFIC_DATA);
@@ -91,18 +91,12 @@ export default function App() {
 
   // API & Supabase Health Check
   const checkSystemHealth = useCallback(async (showToast = false) => {
-    const [apiResult, supabaseResult] = await Promise.all([
-      fetch('/api/health')
-        .then((res) => res.ok)
-        .catch(() => false),
-      testSupabaseConnection(),
-    ]);
-
-    setApiHealthy(apiResult);
-    setDbHealth(supabaseResult);
+    const { api, database } = await checkHealth();
+    setApiHealthy(api);
+    setDbHealth(database);
 
     if (showToast) {
-      triggerToast(`API: ${apiResult ? 'OK' : 'ERR'} · ${supabaseResult.message}`);
+      triggerToast(`API: ${api ? 'OK' : 'ERR'} · ${database.message}`);
     }
   }, []);
 
@@ -417,7 +411,7 @@ export default function App() {
           onRefreshHealth={() => checkSystemHealth(true)}
           dataMode={dataMode}
           onToggleDataMode={() => setDataMode(isDemo ? 'live' : 'demo')}
-          sensorStatus={live.error ? 'error' : live.sensor?.status ?? null}
+          sensorStatus={live.locked ? 'locked' : live.error ? 'error' : live.sensor?.status ?? null}
         />
 
         {['rules', 'reports'].includes(activeTab) ? (
@@ -457,6 +451,11 @@ export default function App() {
 
         {activeTab === 'alerts' && (
           <AlertsConsoleView
+            isDemo={isDemo}
+            onFeedbackSaved={(message) => {
+              triggerToast(message);
+              void live.refresh();
+            }}
             anomalies={filteredAnomalies}
             onReviewAnomaly={handleReviewAnomaly}
             onAnalyzePayload={handleAnalyzePayload}

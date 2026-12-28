@@ -119,11 +119,11 @@ Add your Gemini API key:
 GEMINI_API_KEY="your-gemini-api-key-here"
 ```
 
-Generate an access token (PowerShell) and add it to `.env.local`. The dashboard asks for it before any action that writes data:
+Generate an access token (PowerShell) and add it to `.env.local`. The dashboard asks for it once per browser tab before it shows live data or changes anything:
 ```powershell
 Add-Content .env.local ("`nCYBERORBIT_API_TOKEN=" + (node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"))
 ```
-See `.env.example` for the Supabase, Suricata and threat intelligence settings. Run the files in `supabase/migrations` in order in the Supabase SQL Editor.
+See `.env.example` for the Supabase, Suricata and threat intelligence settings. Run the files in `supabase/migrations` in order in the Supabase SQL Editor. Do not run `001` again after `005`: it would make the tables publicly readable again.
 
 ### 5. Start the Development Server
 ```bash
@@ -140,6 +140,8 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | `npm run dev` | Starts the Express server with Vite middleware in development mode |
 | `npm run build` | Compiles client assets (`vite build`) and bundles server (`esbuild`) into `dist/` |
 | `npm start` | Runs the compiled production server from `dist/server.cjs` |
+| `npm run test:firewall` | Proves real blocking on a private test network inside Ubuntu; your real firewall is not touched |
+| `npm run test:db` | Checks, read-only, that the server can read its Supabase tables |
 | `npm test` | Runs the tests against an in-memory database; never touches Supabase |
 | `npm run lint` | Runs `tsc --noEmit` to validate all TypeScript types |
 
@@ -150,13 +152,19 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | Route | Method | Description |
 | :--- | :--- | :--- |
 | `/api/telemetry/live` | `GET` | Last hour of stored Suricata traffic, alert counts and sensor health |
+| `/api/sensor/history` | `GET` | When the sensor was watching, when it was not, and why |
 | `/api/attack-chains` | `GET` | Stored incidents with their timeline, graph and MITRE evidence |
-| `/api/incidents/:id/investigation` | `GET` | Evidence with raw Suricata records, notes and history. Needs the access token |
+| `/api/incidents/:id/response` | `GET` | Suggested actions and their simulated effect. |
+| `/api/incidents/:id/response` | `POST` | Approve, decline or end an action, or mark a manual step as done |
+| `/api/anomalies/:id/feedback` | `POST` | Marks an alert, or all similar ones, as a real threat or a false alarm, or undoes it |
+| `/api/alert-feedback` | `GET` | How often each kind of alert was right, and the latest answers |
+| `/api/firewall/unblock-all` | `POST` | Emergency stop: removes every real block |
+| `/api/incidents/:id/investigation` | `GET` | Evidence with raw Suricata records, notes and history |
 | `/api/incidents/:id/status` | `POST` | Changes the status and records who did it and why |
 | `/api/incidents/:id/notes` | `POST` | Adds an observation (must cite alerts) or a hypothesis |
 | `/api/incidents/:id/evidence` | `POST` | Marks an alert as key evidence or not relevant |
 | `/api/incidents/:id/techniques` | `POST` | Accepts, adds or rejects a MITRE technique |
-| `/api/self-test` | `GET` | Latest self-test result and blind-spot map. Needs the access token |
+| `/api/self-test` | `GET` | Latest self-test result and blind-spot map |
 | `/api/self-test/run` | `POST` | Replays the test recording through the installed Suricata |
 | `/api/threat-intel/status` | `GET` | Which reputation sources are set up |
 | `/api/threat-intel/indicators` | `GET` | Public addresses and domains in stored Suricata records, with saved answers |
@@ -165,10 +173,17 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | `/api/copilot` | `POST` | Interacts with Orbit AI (Gemini 3.6 Flash) with context-aware SOC system prompts |
 | `/api/simulate-attack` | `POST` | Synthesizes complex multi-vector cyber attack scenarios and telemetry |
 | `/api/analyze-packet` | `POST` | Deep payload and IOC analysis for detected anomaly events |
+| `/api/health` | `GET` | Whether the server and its database work. The only route without the access token |
 
----
+Every endpoint except `/api/health` requires `Authorization: Bearer <CYBERORBIT_API_TOKEN>`.
 
-All `POST` endpoints require `Authorization: Bearer <CYBERORBIT_API_TOKEN>`.
+Limits per visitor address: 300 requests a minute, 20 a minute for the costly routes (AI, reputation lookups, self-test), and
+20 wrong tokens in 10 minutes. They are counted in memory, so a restart clears them and each Vercel instance counts for itself.
+
+The browser never talks to Supabase. Only the server does, with the service-role key. `supabase/migrations/005_lock_public_access.sql`
+takes all table access away from the public key.
+
+Response decisions need `supabase/migrations/004_response_actions.sql`. CyberOrbit suggests blocking outside addresses, isolating your own computers and manual steps, based on the evidence of the incident. Isolating is always **simulated**. Blocking is simulated too, unless you set up real blocking (below). Set `RESPONSE_PROTECTED_IPS` for addresses that must never be approved.
 
 Investigation notes and history need `supabase/migrations/003_incident_investigation.sql`. History can only be added to, never edited or deleted. Analyst names are typed in, not verified, because everyone shares one access token.
 
@@ -186,6 +201,48 @@ It does not detect quiet attacks such as botnet traffic. Test results and limits
 Infected computers often call their controller at a steady pace. CyberOrbit raises a "Possible beaconing" alert when a
 computer contacts the same outside address 11 times at steady gaps and no name was ever seen for that address.
 It is a timing rule, not AI. Measurements and limits are in [`ml/README.md`](ml/README.md#check-in-detector).
+
+---
+
+## 🕒 Sensor History
+
+The overview shows when the sensor was watching during the last 7 days, and lists every break of more than a minute. Needs `supabase/migrations/007_sensor_uptime.sql`.
+
+- The evidence is the stats record Suricata writes to `eve.json` every 8 seconds. On its first run, the server also reads the records still in the log, up to 31 days back.
+- **Paused** means the same Suricata process went on after the break, which usually means the computer was asleep. **Stopped** means a new process was started.
+- Time in which only CyberOrbit was off is not a break: Suricata kept writing, and the collector catches up.
+- Time before the first record counts neither as watched nor as a break.
+
+## 👍 Alert Feedback
+
+Mark alerts as **Real threat** or **False alarm** in the Alerts Console. Needs `supabase/migrations/006_alert_feedback.sql`.
+
+- After a false alarm, new alerts with the same title from the same address move down the list. One real threat cancels that.
+- Alerts are never hidden or deleted, and their severity does not change. Critical alerts always keep their place.
+- Alerts from the behavior model and the check-in detector are not moved, because one title covers many different causes.
+- Every answer is kept with name, reason and time, and can be undone. It is a simple counting rule, not AI.
+- It does not change incidents. Close those in the investigation panel.
+
+---
+
+## 🧱 Real Blocking (optional)
+
+An analyst can really block an outside address for 1 hour, 1 day or 7 days. Set it up once in Ubuntu, from the project folder:
+
+```bash
+sudo bash server/firewall/setup.sh            # install (adds the nftables package if it is missing)
+sudo bash server/firewall/setup.sh --remove   # remove every block and the helper
+```
+
+- **Approval first.** The approval is saved in the history before anything is blocked. Nothing is ever blocked automatically.
+- **Small helper.** The server can only start `/usr/local/sbin/cyberorbit-firewall`, which can block, unblock, list and clear.
+  It accepts single public addresses only, at most 7 days and 50 blocks, and uses its own nftables table.
+- **Blocks end by themselves.** The Linux kernel removes them, even when CyberOrbit is not running. Restarting Ubuntu also
+  removes them, and the dashboard then says so.
+- **Emergency stop.** "Unblock all" in the dashboard, or `sudo cyberorbit-firewall clear` in Ubuntu.
+- **Only Ubuntu (WSL) is protected,** not Windows or other computers. It does not work on Vercel or Render.
+- The limits protect against mistakes and bugs. They do not stop someone who already controls your Windows account, because
+  WSL lets that account become administrator in Ubuntu anyway.
 
 ---
 

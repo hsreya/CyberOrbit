@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { Fragment, useState } from 'react';
 import { AnomalyEvent, SeverityLevel } from '../types';
 import { apiPost } from '../lib/api';
+import { FeedbackButtons, FeedbackForm, FeedbackNote, FeedbackScores, STATUS_LABEL, type Verdict } from '../components/AlertFeedback';
 import { ReputationCheck } from '../components/ReputationCheck';
 import { Bell, ShieldCheck, Sparkles, Filter, CheckSquare, Square, Trash2 } from 'lucide-react';
 
@@ -8,13 +9,20 @@ interface AlertsConsoleViewProps {
   anomalies: AnomalyEvent[];
   onReviewAnomaly: (id: string) => void;
   onAnalyzePayload: (anomaly: AnomalyEvent) => void;
+  isDemo: boolean;
+  /** Called after feedback was saved. */
+  onFeedbackSaved: (message: string) => void;
 }
 
 export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
   anomalies,
   onReviewAnomaly,
   onAnalyzePayload,
+  isDemo,
+  onFeedbackSaved,
 }) => {
+  const [answering, setAnswering] = useState<{ id: string; verdict: Verdict } | null>(null);
+  const [version, setVersion] = useState(0);
   const [filterSeverity, setFilterSeverity] = useState<SeverityLevel | 'ALL'>('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
@@ -174,9 +182,11 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                 <th className="text-left py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">
                   STATUS
                 </th>
-                <th className="text-right py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">
-                  ACTION
-                </th>
+                {isDemo && (
+                  <th className="text-right py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">
+                    ACTION
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -190,8 +200,8 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
               {filtered.map((item) => {
                 const isSelected = selectedIds.includes(item.id);
                 return (
+                  <Fragment key={item.id}>
                   <tr
-                    key={item.id}
                     className={`border-b border-[#edf2f0] transition-colors ${
                       isSelected ? 'bg-[#f0f5f3]' : 'hover:bg-[#f0f5f3]/60'
                     }`}
@@ -226,6 +236,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                       <small className="text-[#6c8582] text-[10px] block">
                         {item.attackVector || 'Not specified'}
                       </small>
+                      {!isDemo && <FeedbackNote alert={item} />}
                       {/^(beh|bcn)-/.test(item.id) && (
                         <small className="text-[#253835] text-[11px] block max-w-sm mt-1">
                           {item.payloadSnippet}
@@ -241,15 +252,19 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                     </td>
                     <td className="py-3.5 px-3">
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-block whitespace-nowrap ${
                           item.status === 'CONFIRMED' || item.status === 'MITIGATED'
                             ? 'bg-[#e8f5e9] text-[#2d9d78]'
                             : 'bg-[#dce3e0] text-[#334d4a]'
                         }`}
                       >
-                        {item.status}
+                        {isDemo ? item.status : STATUS_LABEL[item.status]}
                       </span>
+                      {!isDemo && (
+                        <FeedbackButtons alert={item} onChoose={(verdict) => setAnswering({ id: item.id, verdict })} />
+                      )}
                     </td>
+                    {isDemo && (
                     <td className="py-3.5 px-3 text-right">
                       <button
                         onClick={() => onReviewAnomaly(item.id)}
@@ -264,13 +279,34 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                           : 'Triage'}
                       </button>
                     </td>
+                    )}
                   </tr>
+                  {answering?.id === item.id && (
+                    <tr>
+                      <td colSpan={7} className="px-3 pb-4">
+                        <FeedbackForm
+                          key={answering.verdict}
+                          alert={item}
+                          verdict={answering.verdict}
+                          onClose={() => setAnswering(null)}
+                          onSaved={(message) => {
+                            setAnswering(null);
+                            setVersion((v) => v + 1);
+                            onFeedbackSaved(message);
+                          }}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 );
               })}
             </tbody>
           </table>
         </div>
       </div>
+
+      {!isDemo && <FeedbackScores version={version} />}
     </div>
   );
 };

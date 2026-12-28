@@ -25,6 +25,7 @@ export interface AnomalyEvent {
   attackVector?: string;
   observedAtIso?: string;
   sourceType?: 'suricata_eve' | 'simulated' | 'manual';
+  feedback?: AlertFeedbackInfo;
 }
 
 export type DataMode = 'live' | 'demo';
@@ -222,7 +223,7 @@ export interface SuricataWatcherStatus {
 export interface IncidentActivity {
   id: string;
   incidentId: string;
-  kind: 'status' | 'note' | 'evidence' | 'mitre' | 'merged';
+  kind: 'status' | 'note' | 'evidence' | 'mitre' | 'merged' | 'response';
   /** Typed by the analyst. CyberOrbit has no user accounts, so it is not verified. */
   actor: string;
   note: string;
@@ -233,7 +234,14 @@ export interface IncidentActivity {
     outcome?: string;
     type?: 'observation' | 'hypothesis';
     mark?: 'supports' | 'not_relevant' | 'unmarked';
-    decision?: 'accepted' | 'rejected';
+    /** 'accepted' and 'rejected' are for techniques, the others for response actions. */
+    decision?: 'accepted' | 'rejected' | 'approved' | 'declined' | 'ended' | 'done' | 'failed';
+    action?: ResponseAction;
+    target?: string;
+    title?: string;
+    simulated?: boolean;
+    minutes?: number;
+    until?: string;
     techniqueId?: string;
     techniqueName?: string;
     tactic?: string;
@@ -279,6 +287,112 @@ export interface Investigation {
     truncated: boolean;
   };
   techniques: Array<{ techniqueId: string; techniqueName: string; tactic: string }>;
+}
+
+export type ResponseAction = 'block_address' | 'isolate_computer' | 'manual_step';
+
+/** Connections of one address in the stored records. */
+export interface ResponseImpact {
+  from: string;
+  to: string;
+  connections: number;
+  peers: Array<{ address: string; connections: number }>;
+  peerCount: number;
+  /** The peers come from the newest connections only. */
+  partial: boolean;
+}
+
+export interface ResponseSuggestion {
+  key: string;
+  action: ResponseAction;
+  target: string;
+  title: string;
+  why: string;
+  evidenceIds: string[];
+  /**
+   * Only for real blocks: 'failed' was never applied, 'lost' was approved but is not in the firewall now,
+   * and 'unknown' means the firewall could not be read.
+   */
+  state: 'suggested' | 'active' | 'expired' | 'ended' | 'declined' | 'done' | 'failed' | 'lost' | 'unknown';
+  /** False for manual steps, which a person does, and when the last decision was a real block. */
+  simulated: boolean;
+  /** An analyst may approve a real block of this address now. */
+  canBlock: boolean;
+  /** Packets the firewall dropped so far. Only while a real block is active. */
+  droppedPackets: number | null;
+  refused?: string;
+  decision: { actor: string; at: string; note: string; until: string | null } | null;
+  /** What it would have stopped in the past seven days. */
+  impact: ResponseImpact | null;
+  /** What it would have stopped since it was approved. */
+  soFar: ResponseImpact | null;
+  warnings: string[];
+  commands: { where: string; run: string; undo: string } | null;
+}
+
+export interface FirewallBlock {
+  address: string;
+  secondsLeft: number;
+  packets: number;
+}
+
+/** Read from the firewall in Ubuntu, not from CyberOrbit's own records. */
+export interface FirewallStatus {
+  ready: boolean;
+  reason: string | null;
+  blocks: FirewallBlock[];
+}
+
+/** What analysts said before about the same kind of alert from the same address. */
+export interface AlertFeedbackInfo {
+  falseAlarms: number;
+  real: number;
+  /** Moved down the list. Never hidden. */
+  lowered: boolean;
+}
+
+export interface AlertScore {
+  event: string;
+  falseAlarms: number;
+  real: number;
+}
+
+export interface AlertFeedbackOverview {
+  /** False until migration 006 was run. */
+  available: boolean;
+  error: string | null;
+  scores: AlertScore[];
+  recent: Array<{ event: string; verdict: 'real' | 'false_alarm' | 'undone'; actor: string; note: string; at: string; alerts: number }>;
+}
+
+/** A time in which the sensor saw nothing. */
+export interface SensorGap {
+  from: string;
+  /** Null while it is still going on. */
+  to: string | null;
+  /** Paused: the same Suricata went on afterwards. Stopped: a new one was started. */
+  reason: 'paused' | 'stopped' | 'unknown';
+}
+
+export interface SensorHistory {
+  /** False until migration 007 was run. */
+  available: boolean;
+  error: string | null;
+  from: string;
+  to: string;
+  watchedPercent: number | null;
+  watching: boolean;
+  periods: Array<{ from: string; to: string; packetsDropped: number }>;
+  /** Newest first. */
+  gaps: SensorGap[];
+}
+
+export interface ResponsePlan {
+  incidentId: string;
+  suggestions: ResponseSuggestion[];
+  reason: string | null;
+  durationsMinutes: number[];
+  firewall: FirewallStatus;
 }
 
 export type SelfTestDetector = 'suricata' | 'behavior_model' | 'check_in_timing';

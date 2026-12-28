@@ -74,6 +74,25 @@ const tests: Record<string, () => Promise<void>> = {
       assert.equal(result.status.bytesOffset, (await fs.stat(file)).size);
     }),
 
+  'null and broken characters are marked, so the evidence is saved': () =>
+    withLog(async (file, db, poll) => {
+      // Refuses what the real database refuses.
+      db.failure = (_table, op, rows) =>
+        op === 'upsert' && /\\u0000|\\ud[89a-f]/.test(JSON.stringify(rows).replaceAll('\\\\', '')) ? { code: '22P05', message: 'unsupported Unicode escape sequence' } : null;
+      const hidden = { ...alert(1), payload_printable: 'id=1\0 UNION SELECT', http: { hostname: 'a\0b.example', url: '/\ud800x', 'k\0': ['\0'] } };
+      hidden.alert = { ...hidden.alert, signature: 'Test\0rule' };
+      const clean = { ...alert(2), payload_printable: 'emoji 😀, text \\u0000 and é stay' };
+      await fs.appendFile(file, lines(hidden, clean));
+      const { status } = await poll();
+      assert.deepEqual([status.processingFailures, status.lastError], [0, null]);
+      const [first, second] = db.rows('suricata_events');
+      assert.equal(first.raw_eve.payload_printable, 'id=1␀ UNION SELECT');
+      assert.deepEqual(first.raw_eve.http, { hostname: 'a␀b.example', url: '/\ufffdx', 'k␀': ['␀'] });
+      assert.deepEqual(second.raw_eve, clean, 'ordinary text is untouched');
+      assert.deepEqual(db.rows('anomalies').map((r) => r.event), ['Test␀rule', clean.alert.signature]);
+      assert.equal(db.rows('anomalies')[0].suricata_event_id, first.id);
+    }),
+
   'distinct events in one millisecond are kept; exact repeats are not': () =>
     withLog(async (file, db, poll) => {
       const a = flow(1, { timestamp: '2026-12-22T08:13:53.233593+0000' });
@@ -180,7 +199,7 @@ const tests: Record<string, () => Promise<void>> = {
     assert.equal(telemetry?.truncated, false);
   },
 
-  'write endpoints need the token; reads do not': async () => {
+  'write endpoints need the token': async () => {
     const db = new FakeSupabase();
     db.rows('anomalies').push({ id: 'a1', status: 'UNREVIEWED' });
     setSupabaseClientsForTest(db.client);
@@ -205,7 +224,7 @@ const tests: Record<string, () => Promise<void>> = {
       assert.equal((await post('/api/anomalies/a1/status', token)).status, 200);
       assert.equal(db.rows('anomalies')[0].status, 'CONFIRMED');
       assert.equal((await post('/api/anomalies/nope/status', token)).status, 404);
-      assert.equal((await fetch(`http://127.0.0.1:${port}/api/telemetry/live`)).status, 200);
+      assert.equal((await fetch(`http://127.0.0.1:${port}/api/telemetry/live`)).status, 401);
       delete process.env.CYBERORBIT_API_TOKEN;
       assert.equal((await post('/api/suricata/poll', token)).status, 503, 'fails closed');
     } finally {

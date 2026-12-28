@@ -4,6 +4,7 @@ import { TrafficVelocityCard } from '../components/TrafficVelocityCard';
 import { ThreatVectorRadar } from '../components/ThreatVectorRadar';
 import { PriorityTriageStream } from '../components/PriorityTriageStream';
 import { LiveThreatCard } from '../components/LiveThreatCard';
+import { SensorHistory } from '../components/SensorHistory';
 import { rateUnit } from '../lib/format';
 import type { LiveState } from '../lib/useLiveTelemetry';
 import { OrbitCopilotCard } from '../components/OrbitCopilotCard';
@@ -77,7 +78,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             activeFlows: live.sensor?.latestStats?.activeFlows ?? null,
             unreviewed: telemetry?.totals.unreviewedAlerts ?? null,
             reviewed: telemetry?.totals.reviewedAlerts ?? null,
-            sensorStatus: live.error ? 'error' : live.sensor?.status ?? null,
+            sensorStatus: live.locked ? 'locked' : live.error ? 'error' : live.sensor?.status ?? null,
             truncated: telemetry?.truncated ?? false,
           }
         }
@@ -95,12 +96,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
         <div className="lg:col-span-1">
           {live ? (
-            <LiveThreatCard anomalies={live.anomalies} />
+            <LiveThreatCard anomalies={live.anomalies} unavailable={live.locked || Boolean(live.error)} />
           ) : (
             <ThreatVectorRadar vector={threatVector} onIsolateVector={onIsolateVector} />
           )}
         </div>
       </section>
+
+      {live && <SensorHistory />}
 
       {/* Row Bottom: Priority Triage Stream + Orbit AI Copilot */}
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-5">

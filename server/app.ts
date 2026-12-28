@@ -22,6 +22,8 @@ import {
   anomalyRowToEvent,
   correlateIntoIncidents,
 } from './engines/incidentStore.ts';
+import { getSensorHistory } from './engines/sensorUptime.ts';
+import { getFeedbackOverview, rankByFeedback, saveFeedback } from './engines/alertFeedback.ts';
 import {
   addNote,
   changeStatus,
@@ -31,6 +33,7 @@ import {
   markEvidence,
 } from './engines/investigation.ts';
 import { parseIndicator } from './engines/indicator.ts';
+import { decideResponse, getResponsePlan, unblockAll } from './engines/response.ts';
 import { getSelfTestStatus, startSelfTest } from './engines/selfTest.ts';
 import { getLiveTelemetry } from './engines/telemetry.ts';
 import {
@@ -38,7 +41,8 @@ import {
   listObservedIndicators,
   lookupIndicator,
 } from './engines/threatIntel.ts';
-import { requireToken, requireWriteToken } from './security.ts';
+import { limitRequests, RateLimiter } from './rateLimit.ts';
+import { requireToken } from './security.ts';
 import type { CorrelatableEvent } from './types.ts';
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -55,29 +59,49 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+type DatabaseStatus = 'connected' | 'table_missing' | 'unconfigured' | 'error';
+let lastDatabaseCheck: { at: number; status: DatabaseStatus } | null = null;
+
+/** Checked at most every 10 seconds, because the health check is open to everyone. */
+async function databaseStatus(): Promise<DatabaseStatus> {
+  if (lastDatabaseCheck && Date.now() - lastDatabaseCheck.at < 10_000) return lastDatabaseCheck.status;
+  const { readClient } = getSupabaseClients();
+  let status: DatabaseStatus = 'unconfigured';
+  if (readClient) {
+    const { error } = await readClient.from('anomalies').select('id').limit(1);
+    status = !error ? 'connected' : ['PGRST205', '42P01'].includes(error.code) ? 'table_missing' : 'error';
+  }
+  lastDatabaseCheck = { at: Date.now(), status };
+  return status;
+}
+
 export function createApiRouter() {
   loadServerEnv();
   const router = express.Router();
-  router.use(requireWriteToken);
+  router.use((_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store'); // answers can hold security data
+    next();
+  });
+  // The dashboard itself needs about 60 requests a minute.
+  router.use(limitRequests(new RateLimiter(300, 60_000)));
 
-  // Existing Health Check (preserved + extended with genuine integration status)
+  // The only open route. It says nothing about the sensor, so nobody can learn when it is blind.
   router.get('/health', async (_req, res) => {
-    const [suricata, supabaseInfo] = await Promise.all([
-      getSuricataWatcherStatus(),
-      Promise.resolve(getSupabaseClients()),
-    ]);
     res.json({
       status: 'ok',
       service: 'CyberOrbit SOC Command',
       timestamp: new Date().toISOString(),
-      integrations: {
-        geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
-        supabaseConfigured: supabaseInfo.configured,
-        supabaseServiceRoleConfigured: supabaseInfo.hasServiceRoleKey,
-        suricataStatus: suricata.status,
-      },
+      database: await databaseStatus(),
     });
   });
+
+  // Everything below needs the access token. Bodies are only read afterwards.
+  router.use(requireToken);
+  router.use(
+    ['/copilot', '/simulate-attack', '/analyze-packet', '/threat-intel/lookup', '/self-test/run'],
+    limitRequests(new RateLimiter(20, 60_000), 'Too many costly requests.')
+  );
+  router.use(express.json({ limit: '5mb' }));
 
   // Detailed System & Persistence Status
   router.get('/system/status', async (_req, res) => {
@@ -330,6 +354,10 @@ Provide a structured analysis including:
     res.status(result.telemetry ? 200 : 503).json({ ...result, sensor });
   });
 
+  router.get('/sensor/history', async (req, res) => {
+    res.json(await getSensorHistory(req.query.since));
+  });
+
   router.get('/flows', async (req, res) => {
     const { readClient } = getSupabaseClients();
     if (!readClient) {
@@ -366,7 +394,7 @@ Provide a structured analysis including:
     }
   });
 
-  // POST, because it spends the provider quota and so needs the access token.
+  // POST, because it spends the provider quota.
   router.post('/threat-intel/lookup', async (req, res) => {
     const parsed = parseIndicator(req.body?.indicator);
     if (parsed.ok === false) return res.status(400).json({ code: parsed.code, error: parsed.error });
@@ -403,7 +431,7 @@ Provide a structured analysis including:
       });
     }
 
-    const anomalies = (data || []).map((row) => ({
+    const anomalies = await rankByFeedback((data || []).map((row) => ({
       id: row.id,
       severity: row.severity,
       event: row.event,
@@ -421,7 +449,7 @@ Provide a structured analysis including:
       srcPort: row.src_port || undefined,
       destPort: row.dest_port || undefined,
       proto: row.proto || undefined,
-    }));
+    })));
 
     res.json({
       anomalies,
@@ -475,7 +503,7 @@ Provide a structured analysis including:
     res.json(result);
   });
 
-  // --- Phase 5: Investigation. Notes and raw records are sensitive, so reading needs the token too. ---
+  // --- Phase 5: Investigation ---
 
   /** Runs an investigation action and turns expected problems into a clear answer. */
   const investigate =
@@ -492,7 +520,7 @@ Provide a structured analysis including:
       }
     };
 
-  router.get('/incidents/:id/investigation', requireToken, investigate((id) => getInvestigation(id)));
+  router.get('/incidents/:id/investigation', investigate((id) => getInvestigation(id)));
   router.post('/incidents/:id/notes', investigate(addNote));
   router.post('/incidents/:id/evidence', investigate(markEvidence));
   router.post('/incidents/:id/techniques', investigate(decideTechnique));
@@ -501,8 +529,16 @@ Provide a structured analysis including:
     investigate(async (id, body) => ({ id, ...(await changeStatus(id, body)) }))
   );
 
-  // Coverage shows what an attacker could do unseen, so reading it needs the token too.
-  router.get('/self-test', requireToken, async (_req, res) => {
+  // --- Phase 8: Analyst feedback. It changes the order of alerts, never what is stored about them. ---
+  router.get('/alert-feedback', investigate(() => getFeedbackOverview()));
+  router.post('/anomalies/:id/feedback', investigate(saveFeedback));
+
+  // --- Phase 7: Guided response. Real blocks need an analyst's approval and the helper in Ubuntu. ---
+  router.get('/incidents/:id/response', investigate((id) => getResponsePlan(id)));
+  router.post('/incidents/:id/response', investigate(decideResponse));
+  router.post('/firewall/unblock-all', investigate((_id, body) => unblockAll(body)));
+
+  router.get('/self-test', async (_req, res) => {
     res.json(await getSelfTestStatus());
   });
   router.post('/self-test/run', async (_req, res) => {
@@ -617,6 +653,15 @@ Provide a structured analysis including:
       inputEventCount: sourceEvents.length,
       persistence,
     });
+  });
+
+  // Broken or oversized bodies and unexpected errors: a short answer, never internal details.
+  router.use((err: { status?: number }, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(err);
+    const status = err.status && err.status >= 400 && err.status < 500 ? err.status : 500;
+    if (status === 500) console.error('[api]', err);
+    const error = status === 413 ? 'The request is too large.' : status < 500 ? 'The request could not be read.' : 'The request failed. See the server log.';
+    res.status(status).json({ error });
   });
 
   return router;

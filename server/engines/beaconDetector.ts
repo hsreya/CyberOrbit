@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import net from 'node:net';
 import type { CorrelatableEvent, NormalizedSuricataEvent } from '../types.ts';
-import { isPrivateIp } from './mitre.ts';
+import { isPrivateIp, isPublicIp } from './mitre.ts';
 
 /**
  * Finds computers that keep calling the same outside address at a steady pace, as infected machines do.
@@ -26,9 +26,6 @@ interface Pair {
   connections: Array<{ id: string; start: number }>;
   alert?: { day: string; trigger: string; event: CorrelatableEvent };
 }
-
-const isOutside = (ip: string) =>
-  net.isIP(ip) !== 0 && !isPrivateIp(ip) && !/^(0\.|127\.|169\.254\.|22[4-9]\.|2[345]\d\.|::1?$|ff)/i.test(ip);
 
 /** True for a real name, false for nothing or a bare address such as "203.0.113.50:8080". */
 function isName(host: unknown): boolean {
@@ -77,7 +74,7 @@ export function createBeaconDetector() {
     const connections: Array<{ id: string; start: number; ev: NormalizedSuricataEvent }> = [];
     for (const ev of events) {
       learnNames(ev);
-      if (ev.eventType !== 'flow' || ev.proto !== 'TCP' || !isPrivateIp(ev.srcIp) || !isOutside(ev.destIp)) continue;
+      if (ev.eventType !== 'flow' || ev.proto !== 'TCP' || !isPrivateIp(ev.srcIp) || !isPublicIp(ev.destIp)) continue;
       const flow = (ev.rawEve.flow || {}) as Record<string, unknown>;
       const start = Date.parse(String(flow.start)) / 1000;
       if (Number.isFinite(start) && Number(flow.pkts_toclient) > 0) connections.push({ id: ev.id, start, ev });

@@ -1,11 +1,14 @@
 import express from 'express';
 import { createApiRouter } from '../server/app.ts';
+import { securityHeaders } from '../server/security.ts';
 import { loadServerEnv } from '../server/db/supabaseAdmin.ts';
 
 loadServerEnv();
 
 const app = express();
-app.use(express.json({ limit: '5mb' }));
+app.disable('x-powered-by');
+if (process.env.VERCEL) app.set('trust proxy', 1);
+app.use(securityHeaders(true));
 
 const router = createApiRouter();
 

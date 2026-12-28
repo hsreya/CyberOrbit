@@ -1,5 +1,6 @@
 import React from 'react';
-import { AlertTriangle, CheckCircle2, FlaskConical, Loader2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, FlaskConical, KeyRound, Loader2 } from 'lucide-react';
+import { requestAccessToken } from '../lib/api';
 import type { LiveState } from '../lib/useLiveTelemetry';
 
 const BASE = 'rounded-2xl px-4 py-3 mb-5 text-xs flex items-start gap-3 border';
@@ -20,6 +21,25 @@ export const SensorNotice: React.FC<{ live: LiveState }> = ({ live }) => {
       <div className={`${BASE} bg-white border-[#d4deda] text-[#6c8582]`}>
         <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
         <div>Loading live data…</div>
+      </div>
+    );
+  }
+
+  if (live.locked) {
+    return (
+      <div role="alert" className={`${BASE} bg-[#fdf3e1] border-[#d49b28]/50 text-[#6b4a0c] items-center`}>
+        <KeyRound className="w-4 h-4 shrink-0" />
+        <div className="flex-1">
+          <b>Live data is locked.</b> Alerts and connections are only shown with the access token. An empty list here
+          says nothing about your network.
+        </div>
+        <button
+          type="button"
+          onClick={requestAccessToken}
+          className="bg-[#d49b28] hover:bg-[#b8821a] text-white font-bold px-4 py-2 rounded-full text-xs border-none cursor-pointer"
+        >
+          Enter access token
+        </button>
       </div>
     );
   }

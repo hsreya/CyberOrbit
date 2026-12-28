@@ -4,10 +4,14 @@ import type { AnomalyEvent } from '../types';
 const RANK = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 } as const;
 
 /** Shows the most severe stored alert that nobody has reviewed yet. */
-export const LiveThreatCard: React.FC<{ anomalies: AnomalyEvent[] }> = ({ anomalies }) => {
+export const LiveThreatCard: React.FC<{ anomalies: AnomalyEvent[]; unavailable: boolean }> = ({
+  anomalies,
+  unavailable,
+}) => {
   const top = anomalies
     .filter((a) => a.status === 'UNREVIEWED')
-    .sort((a, b) => RANK[b.severity] - RANK[a.severity])[0];
+    // Alerts that analysts called false alarms before come last, whatever their severity.
+    .sort((a, b) => Number(a.feedback?.lowered ?? false) - Number(b.feedback?.lowered ?? false) || RANK[b.severity] - RANK[a.severity])[0];
 
   return (
     <div className="bg-[#334d4a] text-white rounded-[32px] p-6 shadow-xl flex flex-col gap-4 border border-white/10 h-full">
@@ -31,11 +35,13 @@ export const LiveThreatCard: React.FC<{ anomalies: AnomalyEvent[] }> = ({ anomal
             ))}
           </dl>
           <p className="text-[11px] text-white/70 m-0 mt-auto">
-            Blocking is not available yet. It arrives with guided response in Phase 7.
+            To respond, open its incident in Attack Replay. Response actions are simulated.
           </p>
         </>
       ) : (
-        <p className="text-xs text-white/70 m-0">No stored alerts are waiting for review.</p>
+        <p className="text-xs text-white/70 m-0">
+          {unavailable ? 'Unknown, because alerts cannot be read right now.' : 'No stored alerts are waiting for review.'}
+        </p>
       )}
     </div>
   );
