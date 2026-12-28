@@ -308,10 +308,26 @@ function buildPayloadSnippet(raw: Record<string, unknown>, eventType: string): s
   return `Suricata ${eventType} proto=${String(raw.proto || 'TCP')}`;
 }
 
+/**
+ * Postgres refuses text with a null character or half a character pair, and with it the whole record.
+ * Traffic can contain both, so an attacker could keep evidence from being saved. They become visible
+ * markers instead: ␀ for a null character, � for a broken one.
+ */
+function makeStorable(value: unknown): unknown {
+  if (typeof value === 'string') return value.replace(/\0/g, '␀').replace(/\p{Surrogate}/gu, '\ufffd');
+  if (Array.isArray(value)) return value.map(makeStorable);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [makeStorable(k), makeStorable(v)]));
+  }
+  return value;
+}
+
 export function normalizeSuricataEveRecord(
-  raw: Record<string, unknown>,
+  original: Record<string, unknown>,
   originType: 'suricata_eve' | 'simulated' = 'suricata_eve'
 ): NormalizedSuricataEvent | null {
+  const json = JSON.stringify(original);
+  const raw = /\\u0000|\\ud[89a-f]/.test(json) ? (makeStorable(original) as Record<string, unknown>) : original;
   const eventType = typeof raw.event_type === 'string' ? raw.event_type.trim() : '';
   const srcIp = typeof raw.src_ip === 'string' ? raw.src_ip.trim() : '';
   const destIp = typeof raw.dest_ip === 'string' ? raw.dest_ip.trim() : '';
@@ -353,8 +369,8 @@ export function normalizeSuricataEveRecord(
   const severity = mapSuricataSeverity(alert?.severity, eventType);
   const asset = resolveAssetLabel(srcIp, destIp);
 
-  // Hash the full record: distinct events can share a flow and the same millisecond.
-  const dedupeMaterial = `${originType}|${JSON.stringify(raw)}`;
+  // Hash the full original record: distinct events can share a flow and the same millisecond.
+  const dedupeMaterial = `${originType}|${json}`;
   const dedupeKey = crypto.createHash('sha256').update(dedupeMaterial).digest('hex');
 
   return {
