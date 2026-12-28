@@ -110,12 +110,13 @@ class Query {
       return { data: null, count: null, error: null };
     }
     if (this.op === 'upsert') {
-      const key = this.options.onConflict || 'id';
-      if (!this.options.ignoreDuplicates && new Set(this.payload.map((r) => r[key])).size < this.payload.length) {
+      const columns = (this.options.onConflict || 'id').split(',');
+      const keyOf = (r: Row) => columns.map((c) => r[c]).join('|');
+      if (!this.options.ignoreDuplicates && new Set(this.payload.map(keyOf)).size < this.payload.length) {
         return fail({ code: '21000', message: 'ON CONFLICT DO UPDATE cannot affect row a second time' });
       }
       for (const row of this.payload) {
-        const existing = rows.find((r) => r[key] === row[key]);
+        const existing = rows.find((r) => keyOf(r) === keyOf(row));
         if (!existing) rows.push({ ...COLUMN_DEFAULTS[this.table], ...structuredClone(row) });
         else if (!this.options.ignoreDuplicates) Object.assign(existing, structuredClone(row));
       }

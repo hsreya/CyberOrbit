@@ -293,6 +293,28 @@ export interface AlertFeedbackOverview {
   recent: Array<{ event: string; verdict: 'real' | 'false_alarm' | 'undone'; actor: string; note: string; at: string; alerts: number }>;
 }
 
+/** A time in which the sensor saw nothing. */
+export interface SensorGap {
+  from: string;
+  /** Null while it is still going on. */
+  to: string | null;
+  /** Paused: the same Suricata went on afterwards. Stopped: a new one was started. */
+  reason: 'paused' | 'stopped' | 'unknown';
+}
+
+export interface SensorHistory {
+  /** False until migration 007 was run. */
+  available: boolean;
+  error: string | null;
+  from: string;
+  to: string;
+  watchedPercent: number | null;
+  watching: boolean;
+  periods: Array<{ from: string; to: string; packetsDropped: number }>;
+  /** Newest first. */
+  gaps: SensorGap[];
+}
+
 export interface ResponsePlan {
   incidentId: string;
   suggestions: ResponseSuggestion[];

@@ -22,6 +22,7 @@ import {
   anomalyRowToEvent,
   correlateIntoIncidents,
 } from './engines/incidentStore.ts';
+import { getSensorHistory } from './engines/sensorUptime.ts';
 import { getFeedbackOverview, rankByFeedback, saveFeedback } from './engines/alertFeedback.ts';
 import {
   addNote,
@@ -351,6 +352,10 @@ Provide a structured analysis including:
   router.get('/telemetry/live', async (_req, res) => {
     const [result, sensor] = await Promise.all([getLiveTelemetry(), getSuricataWatcherStatus()]);
     res.status(result.telemetry ? 200 : 503).json({ ...result, sensor });
+  });
+
+  router.get('/sensor/history', async (req, res) => {
+    res.json(await getSensorHistory(req.query.since));
   });
 
   router.get('/flows', async (req, res) => {

@@ -11,6 +11,7 @@ import { detectBeaconing } from './beaconDetector.ts';
 import { detectUnusualBehavior } from './behaviorDetector.ts';
 import { correlateIntoIncidents } from './incidentStore.ts';
 import { mitreFromRuleMetadata } from './mitre.ts';
+import { recordHeartbeats, resetSensorUptimeForTest, staleAfterMs, type Heartbeat } from './sensorUptime.ts';
 import type {
   AttackIncident,
   CorrelatableEvent,
@@ -75,6 +76,7 @@ export interface SuricataIngestResult {
   events: NormalizedSuricataEvent[];
   anomalies: CorrelatableEvent[];
   latestStats: SuricataStatsSnapshot | null;
+  heartbeats: Heartbeat[];
   ignoredEventTypes: string[];
   persistence: {
     suricataEvents: PersistenceStatus;
@@ -176,6 +178,7 @@ export function resetSuricataWatcherStateForTest() {
   watcherState.dbPersistence = null;
   lastFileIno = 0;
   lastTrackedPath = null;
+  resetSensorUptimeForTest();
 }
 
 export function resolveConfiguredEvePath(): { evePath: string | null; wslDistro: string | null } {
@@ -438,6 +441,7 @@ export function parseSuricataEveInput(
   events: NormalizedSuricataEvent[];
   statsCount: number;
   latestStats: SuricataStatsSnapshot | null;
+  heartbeats: Heartbeat[];
   ignoredCount: number;
   ignoredEventTypes: string[];
   parseErrors: string[];
@@ -469,6 +473,7 @@ export function parseSuricataEveInput(
   const normalized: NormalizedSuricataEvent[] = [];
   let statsCount = 0;
   let latestStats: SuricataStatsSnapshot | null = null;
+  const heartbeats: Heartbeat[] = [];
   let ignoredCount = 0;
   const ignoredTypesSet = new Set<string>();
 
@@ -493,6 +498,7 @@ export function parseSuricataEveInput(
       if (snap) {
         statsCount += 1;
         latestStats = snap;
+        heartbeats.push({ at: Date.parse(snap.timestamp), uptimeSec: snap.uptimeSec, drops: snap.kernelDrops });
       }
       continue;
     }
@@ -524,6 +530,7 @@ export function parseSuricataEveInput(
     events: normalized,
     statsCount,
     latestStats,
+    heartbeats,
     ignoredCount,
     ignoredEventTypes: Array.from(ignoredTypesSet),
     parseErrors,
@@ -765,6 +772,7 @@ export async function ingestSuricataEvePayload(
     events,
     anomalies,
     latestStats: parsed.latestStats,
+    heartbeats: parsed.heartbeats,
     ignoredEventTypes: parsed.ignoredEventTypes,
     persistence: {
       suricataEvents: eventWrite.status,
@@ -820,12 +828,6 @@ async function computeInitialOffset(
   return newline === -1 ? fileSize : approxStart + newline + 1;
 }
 
-function staleAfterMs(): number {
-  // Suricata writes a stats record every 8 seconds by default, even with no traffic.
-  const configured = Number(process.env.SURICATA_STALE_AFTER_MS);
-  return Number.isFinite(configured) && configured >= 10_000 ? configured : 60_000;
-}
-
 /** Sets status from evidence: is the log readable, are writes landing, and is Suricata still writing? */
 function updateHealth(problem: string | null) {
   const last = watcherState.lastSensorActivityAt ? Date.parse(watcherState.lastSensorActivityAt) : NaN;
@@ -868,6 +870,7 @@ async function pollOnce(options?: PollSuricataOptions): Promise<PollSuricataResp
   const respond = async (): Promise<PollSuricataResponse> => {
     // An unconfigured host must not overwrite the health of the machine that runs the sensor.
     if (evePath) await persistSensorHealthSnapshot().catch(() => undefined);
+    if (evePath && watcherState.reachable) await recordHeartbeats(evePath, ingestResult?.heartbeats ?? []);
     return { status: { ...watcherState }, ingestResult, correlatedIncidents, correlationPersistence };
   };
 

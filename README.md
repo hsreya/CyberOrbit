@@ -152,6 +152,7 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | Route | Method | Description |
 | :--- | :--- | :--- |
 | `/api/telemetry/live` | `GET` | Last hour of stored Suricata traffic, alert counts and sensor health |
+| `/api/sensor/history` | `GET` | When the sensor was watching, when it was not, and why |
 | `/api/attack-chains` | `GET` | Stored incidents with their timeline, graph and MITRE evidence |
 | `/api/incidents/:id/response` | `GET` | Suggested actions and their simulated effect. |
 | `/api/incidents/:id/response` | `POST` | Approve, decline or end an action, or mark a manual step as done |
@@ -202,6 +203,15 @@ computer contacts the same outside address 11 times at steady gaps and no name w
 It is a timing rule, not AI. Measurements and limits are in [`ml/README.md`](ml/README.md#check-in-detector).
 
 ---
+
+## 🕒 Sensor History
+
+The overview shows when the sensor was watching during the last 7 days, and lists every break of more than a minute. Needs `supabase/migrations/007_sensor_uptime.sql`.
+
+- The evidence is the stats record Suricata writes to `eve.json` every 8 seconds. On its first run, the server also reads the records still in the log, up to 31 days back.
+- **Paused** means the same Suricata process went on after the break, which usually means the computer was asleep. **Stopped** means a new process was started.
+- Time in which only CyberOrbit was off is not a break: Suricata kept writing, and the collector catches up.
+- Time before the first record counts neither as watched nor as a break.
 
 ## 👍 Alert Feedback
 
