@@ -1,2 +1,4 @@
 *.sh text eol=lf
 *.xz binary
+server/firewall/cyberorbit-firewall text eol=lf
+*.py text eol=lf

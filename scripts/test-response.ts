@@ -6,6 +6,7 @@ import vercelApp from '../api/index.ts';
 import { setSupabaseClientsForTest } from '../server/db/supabaseAdmin.ts';
 import { correlateIntoIncidents } from '../server/engines/incidentStore.ts';
 import { ingestSuricataEvePayload } from '../server/engines/suricataIngestor.ts';
+import { setFirewallForTest } from '../server/engines/firewall.ts';
 import { FakeSupabase } from './fake-supabase.ts';
 
 const START = Date.now() - 30 * 60_000;
@@ -26,6 +27,7 @@ const flow = (minute: number, src: string, dst: string, id: number) => ({
 
 async function setup(events: object[]) {
   delete process.env.RESPONSE_PROTECTED_IPS;
+  setFirewallForTest(null);
   const db = new FakeSupabase();
   setSupabaseClientsForTest(db.client);
   const { anomalies } = await ingestSuricataEvePayload({ events });
@@ -39,6 +41,33 @@ const webAttack = () =>
     flow(1, ATTACKER, SERVER, 1), flow(2, ATTACKER, SERVER, 2), flow(3, PC, ATTACKER, 3),
     flow(4, PC, '198.51.100.7', 4), // unrelated
   ]);
+
+interface FakeFirewall {
+  blocked: Set<string>;
+  calls: string[][];
+  broken: boolean;
+  failBlock: string;
+  savedBeforeBlock: number;
+}
+
+/** Behaves like the helper in Ubuntu. */
+function fakeFirewall(savedCount?: () => number, shared?: FakeFirewall): FakeFirewall {
+  const fw: FakeFirewall = shared ?? { blocked: new Set(), calls: [], broken: false, failBlock: '', savedBeforeBlock: 0 };
+  setFirewallForTest(async (args) => {
+    fw.calls.push(args);
+    if (fw.broken) return { stdout: '', stderr: '' };
+    if (args[0] === 'block') {
+      fw.savedBeforeBlock = savedCount?.() ?? 0;
+      if (fw.failBlock === 'refuse') return { stdout: '{"ok":false,"error":"limit"}', stderr: '' };
+      fw.blocked.add(args[1]);
+      if (fw.failBlock === 'silent') return { stdout: '', stderr: '' };
+    }
+    if (args[0] === 'unblock') fw.blocked.delete(args[1]);
+    if (args[0] === 'clear') fw.blocked.clear();
+    return { stdout: JSON.stringify({ ok: true, blocks: [...fw.blocked].map((address) => ({ address, secondsLeft: 3590, packets: 7 })) }), stderr: '' };
+  });
+  return fw;
+}
 
 let url = '';
 async function call(method: string, path: string, body?: unknown, token: string | null = process.env.CYBERORBIT_API_TOKEN!) {
@@ -185,7 +214,129 @@ const tests: Record<string, () => Promise<void>> = {
     assert.equal((await find(id, BLOCK)).state, 'suggested');
   },
 
-  'the engine cannot run anything': async () => {
+  'a real block: approved, applied, ended, and recorded as real': async () => {
+    const { db, id } = await webAttack();
+    const fw = fakeFirewall(() => decisions(db).length);
+    assert.equal((await find(id, BLOCK)).canBlock, true);
+    assert.equal(fw.calls.filter((c) => c[0] !== 'list').length, 0, 'looking never blocks');
+    assert.equal((await decide(id, { key: BLOCK, decision: 'approved', minutes: 60, real: true })).code, 200);
+    assert.deepEqual(fw.calls.filter((c) => c[0] !== 'list'), [['block', ATTACKER, '3600']]);
+    assert.equal(fw.savedBeforeBlock, 1, 'the approval is saved before anything is blocked');
+    const s = await find(id, BLOCK);
+    assert.deepEqual([s.state, s.simulated, s.droppedPackets, s.canBlock, s.soFar], ['active', false, 7, false, null]);
+    assert.equal((await decide(id, { key: BLOCK, decision: 'ended' })).code, 200);
+    assert.equal(fw.blocked.size, 0);
+    assert.deepEqual(decisions(db).map((r) => [r.details.decision, r.details.simulated]), [['approved', false], ['ended', false]]);
+    decisions(db)[1].created_at = at(10);
+    const after = await find(id, BLOCK);
+    assert.deepEqual([after.state, after.simulated, after.canBlock, after.droppedPackets], ['ended', false, true, null]);
+  },
+
+  'simulations, isolation and unsupported requests never reach the firewall': async () => {
+    const { db, id } = await webAttack();
+    const fw = fakeFirewall();
+    assert.equal((await decide(id, { key: BLOCK, decision: 'approved', minutes: 60 })).code, 200);
+    assert.equal((await decide(id, { key: BLOCK, decision: 'ended' })).code, 200);
+    decisions(db)[1].created_at = at(10);
+    for (const real of ['true', 1, 'yes']) {
+      const other = await webAttack();
+      fakeFirewall(undefined, fw);
+      await decide(other.id, { key: BLOCK, decision: 'approved', minutes: 60, real });
+    }
+    process.env.RESPONSE_PROTECTED_IPS = ATTACKER;
+    const kept = await webAttack();
+    process.env.RESPONSE_PROTECTED_IPS = ATTACKER;
+    fakeFirewall(undefined, fw);
+    assert.equal((await decide(kept.id, { key: BLOCK, decision: 'approved', minutes: 60, real: true })).code, 403);
+    const pc = await setup([alert(0, PC, SERVER, 'ET SCAN Nmap Port Scan')]);
+    fakeFirewall(undefined, fw);
+    assert.equal((await find(pc.id, `isolate_computer|${PC}`)).canBlock, false);
+    assert.equal((await decide(pc.id, { key: `isolate_computer|${PC}`, decision: 'approved', minutes: 60, real: true })).code, 400);
+    assert.equal((await decide(pc.id, { key: 'block_address|8.8.8.8', decision: 'approved', minutes: 60, real: true })).code, 409);
+    assert.deepEqual(fw.calls.filter((c) => c[0] !== 'list'), []);
+  },
+
+  'without the helper, only simulations are possible': async () => {
+    const { db, id } = await webAttack();
+    const p = await plan(id);
+    assert.equal(p.firewall.ready, false);
+    assert.equal(p.suggestions[0].canBlock, false);
+    assert.equal((await decide(id, { key: BLOCK, decision: 'approved', minutes: 60, real: true })).code, 503);
+    assert.equal(decisions(db).length, 0);
+    setFirewallForTest(async () => ({ stdout: '', stderr: 'sudo: interactive authentication is required' }));
+    assert.match((await plan(id)).firewall.reason, /setup\.sh/);
+  },
+
+  'a block without a saved approval cannot happen': async () => {
+    const { db, id } = await webAttack();
+    const fw = fakeFirewall();
+    db.failure = (table, op) => (table === 'incident_activity' && op === 'insert' ? { code: '', message: 'down' } : null);
+    assert.equal((await decide(id, { key: BLOCK, decision: 'approved', minutes: 60, real: true })).code, 503);
+    assert.equal(fw.blocked.size, 0);
+    assert.deepEqual(fw.calls.filter((c) => c[0] !== 'list'), []);
+  },
+
+  'a failed block is shown and recorded as failed': async () => {
+    const { db, id } = await webAttack();
+    const fw = fakeFirewall();
+    fw.failBlock = 'refuse';
+    const res = await decide(id, { key: BLOCK, decision: 'approved', minutes: 60, real: true });
+    assert.deepEqual([res.code, /Not blocked: limit/.test(res.body.error)], [503, true]);
+    assert.equal(fw.calls.some((c) => c[0] === 'unblock'), false, "a refusal never removes someone else's block");
+    decisions(db)[1].created_at = at(10);
+    assert.equal((await find(id, BLOCK)).state, 'failed');
+    fw.failBlock = 'silent';
+    assert.equal((await decide(id, { key: BLOCK, decision: 'approved', minutes: 60, real: true })).code, 503);
+    assert.equal(fw.blocked.size, 0, 'a block whose answer got lost is taken back');
+  },
+
+  'the firewall decides what is shown as blocked': async () => {
+    const { db, id } = await webAttack();
+    const fw = fakeFirewall();
+    await decide(id, { key: BLOCK, decision: 'approved', minutes: 60, real: true });
+    fw.blocked.clear(); // Ubuntu was restarted
+    const lost = await find(id, BLOCK);
+    assert.deepEqual([lost.state, lost.canBlock], ['lost', true]);
+    fw.broken = true;
+    assert.equal((await find(id, BLOCK)).state, 'unknown');
+    assert.equal((await decide(id, { key: BLOCK, decision: 'ended' })).code, 503, 'cannot claim it was unblocked');
+    assert.equal(decisions(db).length, 1);
+    fw.broken = false;
+    decisions(db)[0].details.until = at(5);
+    assert.equal((await find(id, BLOCK)).state, 'expired');
+  },
+
+  'unblock all frees everything first, then writes the history': async () => {
+    const { db, id } = await webAttack();
+    const fw = fakeFirewall();
+    await decide(id, { key: BLOCK, decision: 'approved', minutes: 60, real: true });
+    const all = async (body: object, token?: string | null) => {
+      const res = await fetch(`${url}/api/firewall/unblock-all`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token === null ? {} : { Authorization: `Bearer ${process.env.CYBERORBIT_API_TOKEN}` }) },
+        body: JSON.stringify(body),
+      });
+      return { code: res.status, body: await res.json() };
+    };
+    assert.equal((await all({ actor: 'A', note: 'x' }, null)).code, 401);
+    assert.equal((await all({ actor: 'A' })).code, 400);
+    assert.equal(fw.blocked.size, 1);
+    const done = await all({ actor: 'Test Analyst', note: 'customers cannot connect' });
+    assert.deepEqual([done.code, fw.blocked.size], [200, 0]);
+    assert.match(done.body.warning, new RegExp(ATTACKER));
+    assert.deepEqual(decisions(db).map((r) => r.details.decision), ['approved', 'ended']);
+    fw.blocked.add(ATTACKER);
+    db.failure = () => ({ code: '', message: 'down' });
+    const offline = await all({ actor: 'A', note: 'x' });
+    assert.deepEqual([offline.code, fw.blocked.size], [200, 0]);
+    assert.match(offline.body.warning, /history could not be saved/);
+  },
+
+  'only firewall.ts can start a program, and only the one fixed helper': async () => {
+    const fw = fs.readFileSync(new URL('../server/engines/firewall.ts', import.meta.url), 'utf8');
+    assert.equal(fw.match(/spawn\(/g)?.length, 1);
+    assert.match(fw, /spawn\('wsl\.exe', \['-d', distro\(\), '--exec', 'sudo', '-n', HELPER, \.\.\.args\]/);
+    assert.doesNotMatch(fw, /shell:|exec\(|-u'/);
     const code = fs.readFileSync(new URL('../server/engines/response.ts', import.meta.url), 'utf8');
     assert.doesNotMatch(code, /child_process|spawn|exec\(|fetch\(|node:fs/);
   },

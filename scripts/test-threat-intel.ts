@@ -268,7 +268,7 @@ const tests: Record<string, () => Promise<void>> = {
       assert.equal(calls.length, 0);
       const ok = await post(IP);
       assert.deepEqual([ok.status, (await ok.json()).report.verdict], [200, 'not_flagged']);
-      assert.equal((await fetch(`http://127.0.0.1:${port}/api/threat-intel/status`)).status, 200);
+      assert.equal((await fetch(`http://127.0.0.1:${port}/api/threat-intel/status`)).status, 401);
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
     }

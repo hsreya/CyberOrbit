@@ -320,7 +320,9 @@ async function testVercelAppRoutes() {
     const rootHealthRes = await fetch(`${baseUrl}/health`);
     assert.equal(rootHealthRes.status, 200);
 
-    const statusRes = await fetch(`${baseUrl}/api/suricata/status`);
+    const statusRes = await fetch(`${baseUrl}/api/suricata/status`, {
+      headers: { Authorization: `Bearer ${process.env.CYBERORBIT_API_TOKEN}` },
+    });
     assert.equal(statusRes.status, 200);
     const statusJson = await statusRes.json();
     assert.ok('statsEventsCount' in statusJson);

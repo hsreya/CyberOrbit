@@ -1,6 +1,7 @@
 import net from 'node:net';
 import type {
   EvidenceItem,
+  FirewallStatus,
   IncidentActivity,
   Investigation,
   ResponseAction,
@@ -9,11 +10,13 @@ import type {
   ResponseSuggestion,
 } from '../types.ts';
 import { database, failure, getInvestigation, InvestigationError, requireIncident, text } from './investigation.ts';
+import { blockAddress, FirewallRefused, getFirewallStatus, unblockAddress, unblockEverything } from './firewall.ts';
 import { isPrivateIp, isPublicIp } from './mitre.ts';
 
 /**
  * Guided response. Suggests actions from the evidence of one incident and records what an analyst decided.
- * Every network action is SIMULATED: this file has no code that changes a firewall, a computer or the network.
+ * Network actions are simulated, except one: an analyst can approve a real, time-limited block of an outside
+ * address. firewall.ts passes it to a small helper in Ubuntu. Nothing is ever blocked without that approval.
  */
 const MIGRATION = 'supabase/migrations/004_response_actions.sql';
 const LOOK_BACK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -198,13 +201,22 @@ function refusal(action: ResponseAction, target: string): string | undefined {
   return undefined;
 }
 
-function stateOf(last: IncidentActivity | undefined, now: number): ResponseSuggestion['state'] {
+const isReal = (a: IncidentActivity | undefined) => a?.details.decision === 'approved' && a.details.simulated === false;
+
+function stateOf(last: IncidentActivity | undefined, now: number, firewall: FirewallStatus): ResponseSuggestion['state'] {
+  if (isReal(last)) {
+    // For a real block the firewall decides what is true, not our record of the approval.
+    if (firewall.blocks.some((b) => b.address === last!.details.target)) return 'active';
+    if (Date.parse(last!.details.until!) <= now) return 'expired';
+    return firewall.ready ? 'lost' : 'unknown';
+  }
   switch (last?.details.decision) {
     case 'approved':
       return Date.parse(last.details.until!) > now ? 'active' : 'expired';
     case 'ended':
     case 'declined':
     case 'done':
+    case 'failed':
       return last.details.decision;
     default:
       return 'suggested';
@@ -225,7 +237,11 @@ function closedAs(investigation: Investigation): string | null {
 }
 
 async function draftFor(incidentId: string) {
-  const [investigation, incident] = await Promise.all([getInvestigation(incidentId), requireIncident(incidentId)]);
+  const [investigation, incident, firewall] = await Promise.all([
+    getInvestigation(incidentId),
+    requireIncident(incidentId),
+    getFirewallStatus(),
+  ]);
   // Without the history we cannot know what was already decided.
   if (!investigation.history.available) throw new InvestigationError(503, investigation.history.error!);
   const { activity } = investigation.history;
@@ -238,27 +254,32 @@ async function draftFor(incidentId: string) {
   const last = lastDecisions(activity);
   // An approved action stays visible until it ends, even when its evidence was dismissed later.
   for (const [key, a] of last) {
-    if (stateOf(a, Date.now()) !== 'active' || drafts.some((d) => `${d.action}|${d.target}` === key)) continue;
+    if (!['active', 'unknown'].includes(stateOf(a, Date.now(), firewall)) || drafts.some((d) => `${d.action}|${d.target}` === key)) continue;
     const action = a.details.action as ResponseAction;
     const title = `${action === 'block_address' ? 'Block' : 'Isolate'} ${a.details.target}`;
     drafts.push({ action, target: a.details.target!, title, why: 'The current evidence no longer supports this. Consider ending it.', evidenceIds: [] });
   }
-  return { drafts, last, harmless };
+  return { drafts, last, harmless, firewall };
 }
 
 export async function getResponsePlan(incidentId: string): Promise<ResponsePlan> {
-  const { drafts, last, harmless } = await draftFor(incidentId);
+  const { drafts, last, harmless, firewall } = await draftFor(incidentId);
   const now = Date.now();
   const suggestions = await Promise.all(
     drafts.map(async (draft): Promise<ResponseSuggestion> => {
       const key = `${draft.action}|${draft.target}`;
       const decided = last.get(key);
-      const state = stateOf(decided, now);
+      const state = stateOf(decided, now, firewall);
+      const refused = refusal(draft.action, draft.target);
+      const real = draft.action === 'block_address' && decided?.details.simulated === false;
+      const block = firewall.blocks.find((b) => b.address === draft.target);
       const base = {
         ...draft,
         key,
         state,
-        refused: refusal(draft.action, draft.target),
+        refused,
+        canBlock: draft.action === 'block_address' && firewall.ready && !refused && !block,
+        droppedPackets: real && state === 'active' && block ? block.packets : null,
         decision: decided
           ? { actor: decided.actor, at: decided.createdAt, note: decided.note, until: decided.details.until ?? null }
           : null,
@@ -267,9 +288,9 @@ export async function getResponsePlan(incidentId: string): Promise<ResponsePlan>
       const impact = await measure(draft.target, new Date(now - LOOK_BACK_MS).toISOString(), new Date(now).toISOString());
       return {
         ...base,
-        simulated: true,
+        simulated: !real,
         impact,
-        soFar: state === 'active' ? await measure(draft.target, decided!.createdAt, new Date(now).toISOString()) : null,
+        soFar: state === 'active' && !real ? await measure(draft.target, decided!.createdAt, new Date(now).toISOString()) : null,
         warnings: await warningsFor(draft, impact),
         commands: commandsFor(draft.action, draft.target),
       };
@@ -280,7 +301,7 @@ export async function getResponsePlan(incidentId: string): Promise<ResponsePlan>
     : suggestions.length === 0
     ? 'The evidence supports no action.'
     : null;
-  return { incidentId, suggestions, reason, durationsMinutes: DURATIONS_MIN };
+  return { incidentId, suggestions, reason, durationsMinutes: DURATIONS_MIN, firewall };
 }
 
 /** Saves a decision. Only something this incident currently suggests can be decided, never a free-text target. */
@@ -288,32 +309,97 @@ export async function decideResponse(incidentId: string, body: Record<string, un
   const actor = text(body.actor, 'Your name', 80);
   const note = text(body.note, 'Reason', 4000);
   const decision = body.decision as string;
-  const { drafts, last } = await draftFor(incidentId);
+  const { drafts, last, firewall } = await draftFor(incidentId);
   const draft = drafts.find((d) => `${d.action}|${d.target}` === body.key);
   if (!draft) throw new InvestigationError(409, 'Not saved: this action is no longer suggested for the incident.');
 
   const manual = draft.action === 'manual_step';
-  const state = stateOf(last.get(body.key as string), Date.now());
-  const allowed = manual ? ['done', 'declined'] : state === 'active' ? ['ended'] : ['approved', 'declined'];
+  const previous = last.get(body.key as string);
+  const state = stateOf(previous, Date.now(), firewall);
+  const real = decision === 'approved' ? body.real === true : isReal(previous);
+  const allowed = manual ? ['done', 'declined'] : state === 'active' || state === 'unknown' ? ['ended'] : ['approved', 'declined'];
   if (!['approved', 'declined', 'ended', 'done'].includes(decision)) {
     throw new InvestigationError(400, 'decision must be approved, declined, ended or done.');
   }
   if (!allowed.includes(decision) || state === decision) {
     throw new InvestigationError(409, `Not saved: this action is currently "${state}". Someone may have decided it in the meantime.`);
   }
-  const details: Row = { action: draft.action, target: draft.target, title: draft.title, decision, simulated: !manual, evidenceIds: draft.evidenceIds.slice(0, 50) };
+  const details: Row = { action: draft.action, target: draft.target, title: draft.title, decision, simulated: !manual && !(real && decision !== 'declined'), evidenceIds: draft.evidenceIds.slice(0, 50) };
   if (decision === 'approved') {
     const refused = refusal(draft.action, draft.target);
     if (refused) throw new InvestigationError(403, refused);
+    if (real) {
+      if (draft.action !== 'block_address') throw new InvestigationError(400, 'Only a block of an outside address can be real.');
+      if (!firewall.ready) throw new InvestigationError(503, `Not blocked: ${firewall.reason}`);
+      if (firewall.blocks.some((b) => b.address === draft.target)) {
+        throw new InvestigationError(409, 'Not saved: this address is already blocked, maybe from another incident.');
+      }
+    }
     if (!DURATIONS_MIN.includes(body.minutes as number)) {
       throw new InvestigationError(400, `minutes must be one of ${DURATIONS_MIN.join(', ')}.`);
     }
     details.minutes = body.minutes;
     details.until = new Date(Date.now() + (body.minutes as number) * 60_000).toISOString();
   }
+  // Unblocking goes first: if saving then fails, the address is free and shows as not blocked.
+  if (decision === 'ended' && real) {
+    await unblockAddress(draft.target).catch((err: Error) => {
+      throw new InvestigationError(503, `Still blocked: ${err.message}`);
+    });
+  }
+  await record(incidentId, actor, note, details);
+  // Blocking goes last, so there is never a block without a saved approval.
+  if (decision === 'approved' && real) {
+    try {
+      await blockAddress(draft.target, (body.minutes as number) * 60);
+    } catch (err) {
+      const why = (err as Error).message;
+      // It may have been applied while the answer got lost. After a clear refusal, an existing block is someone else's.
+      if (!(err instanceof FirewallRefused)) await unblockAddress(draft.target).catch(() => undefined);
+      await record(incidentId, 'CyberOrbit', why, { ...details, decision: 'failed' });
+      throw new InvestigationError(503, `Not blocked: ${why}`);
+    }
+  }
+}
+
+async function record(incidentId: string, actor: string, note: string, details: Row) {
   const { error } = await database().from('incident_activity').insert({ incident_id: incidentId, kind: 'response', actor, note, details });
   if (error?.code === '23514') {
     throw new InvestigationError(503, `Response actions are not set up yet. Run ${MIGRATION} in the Supabase SQL Editor.`);
   }
   if (error) throw failure(error, 'Failed to save the decision');
+}
+
+/** Emergency stop. Frees every address first and writes the history afterwards, so a database problem cannot delay it. */
+export async function unblockAll(body: Record<string, unknown>): Promise<{ saved: true; warning: string }> {
+  const actor = text(body.actor, 'Your name', 80);
+  const note = text(body.note, 'Reason', 4000);
+  const before = await getFirewallStatus();
+  await unblockEverything().catch((err: Error) => {
+    throw new InvestigationError(503, `Not unblocked: ${err.message}`);
+  });
+  const freed = before.blocks.map((b) => b.address);
+  console.log(`[firewall] Unblocked everything: ${freed.join(', ') || 'nothing was blocked'}`);
+  try {
+    const { data, error } = await database()
+      .from('incident_activity')
+      .select('incident_id,details,created_at')
+      .eq('kind', 'response')
+      .order('created_at', { ascending: false })
+      .limit(1000);
+    if (error) throw error;
+    const seen = new Set<string>();
+    for (const r of (data || []) as Row[]) {
+      const key = `${r.incident_id}|${r.details.action}|${r.details.target}`;
+      if (seen.has(key)) continue; // only the newest decision counts
+      seen.add(key);
+      if (r.details.decision !== 'approved' || r.details.simulated !== false || !freed.includes(r.details.target)) continue;
+      const { minutes: _minutes, until: _until, ...details } = r.details;
+      await record(r.incident_id, actor, note, { ...details, decision: 'ended' });
+    }
+  } catch (err) {
+    console.error('[firewall] The history entry failed:', err);
+    return { saved: true, warning: 'Everything is unblocked, but the history could not be saved.' };
+  }
+  return { saved: true, warning: freed.length === 0 ? 'Nothing was blocked.' : `Unblocked: ${freed.join(', ')}.` };
 }

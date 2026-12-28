@@ -111,7 +111,9 @@ export function formatSupabaseError(
     errorCode: error?.code || 'SUPABASE_ERROR',
     error: `${context}: ${error?.message || 'Unknown database error'}`,
     hint:
-      error?.code === 'PGRST205' || error?.code === '42P01'
+      error?.code === '42501'
+        ? 'The public key may not read this table. Set SUPABASE_SERVICE_ROLE_KEY on the server.'
+        : error?.code === 'PGRST205' || error?.code === '42P01'
         ? 'Run supabase/migrations/001_phase1_suricata_and_attack_chains.sql in your Supabase SQL Editor.'
         : error?.hint || undefined,
   };

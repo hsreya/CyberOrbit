@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Activity } from 'lucide-react';
+import { apiGet, hasAccessToken, TOKEN_SAVED_EVENT } from '../lib/api';
 import type { SuricataWatcherStatus } from '../types';
 import { formatBytes } from '../lib/format';
 
@@ -24,21 +25,29 @@ export const LiveFlowsPanel: React.FC<{ sensor: SuricataWatcherStatus | null }> 
 
   useEffect(() => {
     let active = true;
+    const lock = () => {
+      setFlows([]);
+      setMessage('Enter the access token to see connections.');
+    };
     const load = async () => {
+      if (!hasAccessToken()) return lock();
       try {
-        const res = await fetch('/api/flows?limit=50');
+        const res = await apiGet('/api/flows?limit=50');
         const data = await res.json();
         if (!active) return;
+        if (res.status === 401) return lock();
         if (res.ok) setFlows(data.flows);
-        setMessage(res.ok ? 'No connections have been recorded yet.' : data.persistence?.error);
+        setMessage(res.ok ? 'No connections have been recorded yet.' : data.persistence?.error || data.error);
       } catch {
         if (active) setMessage('The CyberOrbit server could not be reached.');
       }
     };
     void load();
     const timer = setInterval(() => void load(), 5000);
+    window.addEventListener(TOKEN_SAVED_EVENT, load);
     return () => {
       active = false;
+      window.removeEventListener(TOKEN_SAVED_EVENT, load);
       clearInterval(timer);
     };
   }, []);

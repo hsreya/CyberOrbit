@@ -1,7 +1,7 @@
 import React from 'react';
 import { Search, Radio, ChevronDown, Play, Database } from 'lucide-react';
 import { DataMode, Operator, NavigationTab, SuricataWatcherStatus } from '../types';
-import type { SupabaseConnectionResult } from '../lib/supabase';
+import type { DatabaseHealth } from '../lib/health';
 
 interface TopHeaderProps {
   activeTab: NavigationTab;
@@ -12,7 +12,7 @@ interface TopHeaderProps {
   operator: Operator;
   onOpenRoleModal: () => void;
   apiHealthy?: boolean | null;
-  dbHealth?: SupabaseConnectionResult | null;
+  dbHealth?: DatabaseHealth | null;
   onRefreshHealth?: () => void;
   dataMode: DataMode;
   onToggleDataMode: () => void;

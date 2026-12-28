@@ -1,0 +1,134 @@
+#!/usr/bin/python3 -I
+"""CyberOrbit blocking helper. Installed by setup.sh and run as root through sudo.
+
+It can do four things and nothing else:
+  block <address> <seconds>   drop all traffic with one outside address, for a limited time
+  unblock <address>
+  list
+  clear                       remove every CyberOrbit block
+
+It only touches its own nftables table, "inet cyberorbit". Other firewall rules stay as they are.
+The kernel removes each block by itself when its time is up, even when CyberOrbit is not running.
+"""
+import fcntl
+import ipaddress
+import json
+import subprocess
+import sys
+
+NFT = "/usr/sbin/nft"
+TABLE = "inet cyberorbit"
+MAX_BLOCKS = 50
+MIN_SECONDS, MAX_SECONDS = 5, 7 * 24 * 60 * 60
+
+CREATE = f"""
+add table {TABLE}
+add set {TABLE} blocked4 {{ type ipv4_addr; flags timeout; counter; }}
+add set {TABLE} blocked6 {{ type ipv6_addr; flags timeout; counter; }}
+""" + "".join(
+    f"add chain {TABLE} {hook} {{ type filter hook {hook} priority -10; policy accept; }}\n"
+    + "".join(f"add rule {TABLE} {hook} {rule} drop\n" for rule in rules)
+    for hook, rules in {
+        "input": ["ip saddr @blocked4", "ip6 saddr @blocked6"],
+        "output": ["ip daddr @blocked4", "ip6 daddr @blocked6"],
+        "forward": ["ip saddr @blocked4", "ip daddr @blocked4", "ip6 saddr @blocked6", "ip6 daddr @blocked6"],
+    }.items()
+)
+
+
+class Refused(Exception):
+    pass
+
+
+def run(command, script=None):
+    try:
+        return subprocess.run(command, input=script, capture_output=True, text=True, timeout=8)
+    except FileNotFoundError:
+        raise Refused(f"{command[0]} is not installed.")
+    except subprocess.TimeoutExpired:
+        raise Refused(f"{command[0]} did not answer.")
+
+
+def nft(script):
+    done = run([NFT, "-f", "-"], script)  # one script is applied completely or not at all
+    if done.returncode != 0:
+        raise Refused("nftables refused the change: " + done.stderr.strip()[:300])
+
+
+def outside_address(text):
+    try:
+        if "%" in text or "/" in text:
+            raise ValueError
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        raise Refused("That is not a single IP address.")
+    if not address.is_global or address.is_multicast or getattr(address, "ipv4_mapped", None):
+        raise Refused("Only public outside addresses can be blocked.")
+    return address
+
+
+def is_own(address):
+    done = run(["/usr/sbin/ip", "-j", "addr"])
+    if done.returncode != 0:
+        raise Refused("This computer's own addresses could not be read.")
+    own = [a.get("local") for link in json.loads(done.stdout) for a in link.get("addr_info", [])]
+    return str(address) in own
+
+
+def exists():
+    done = run([NFT, "-j", "list", "tables"])
+    if done.returncode != 0:
+        raise Refused("nftables could not be read: " + done.stderr.strip()[:300])
+    tables = [x["table"] for x in json.loads(done.stdout)["nftables"] if "table" in x]
+    return any(t["family"] == "inet" and t["name"] == "cyberorbit" for t in tables)
+
+
+def blocks():
+    if not exists():
+        return []
+    done = run([NFT, "-j", "list", "table", "inet", "cyberorbit"])
+    if done.returncode != 0:
+        raise Refused("The blocks could not be read: " + done.stderr.strip()[:300])
+    found = []
+    for item in json.loads(done.stdout)["nftables"]:
+        for entry in item.get("set", {}).get("elem", []):
+            e = entry["elem"]
+            found.append({"address": e["val"], "secondsLeft": e["expires"], "packets": e["counter"]["packets"]})
+    return found
+
+
+def main(args):
+    if args[:1] == ["block"] and len(args) == 3:
+        address = outside_address(args[1])
+        if not (args[2].isascii() and args[2].isdigit() and MIN_SECONDS <= int(args[2]) <= MAX_SECONDS):
+            raise Refused(f"The time must be {MIN_SECONDS} to {MAX_SECONDS} seconds.")
+        if is_own(address):
+            raise Refused("This is an address of this computer itself.")
+        current = [b["address"] for b in blocks()]
+        if str(address) in current:
+            raise Refused("This address is already blocked.")
+        if len(current) >= MAX_BLOCKS:
+            raise Refused(f"The limit of {MAX_BLOCKS} blocks is reached.")
+        # str() of a parsed address: only digits, letters a-f, dots and colons can reach nftables.
+        nft(("" if exists() else CREATE)
+            + f"add element {TABLE} blocked{address.version} {{ {address} timeout {int(args[2])}s }}\n")
+    elif args[:1] == ["unblock"] and len(args) == 2:
+        address = outside_address(args[1])
+        if str(address) in [b["address"] for b in blocks()]:
+            nft(f"delete element {TABLE} blocked{address.version} {{ {address} }}\n")
+    elif args == ["clear"]:
+        if exists():
+            nft(f"delete table {TABLE}\n")
+    elif args != ["list"]:
+        raise Refused("Use: block <address> <seconds> | unblock <address> | list | clear")
+    return blocks()
+
+
+if __name__ == "__main__":
+    try:
+        with open(__file__) as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # one change at a time
+            print(json.dumps({"ok": True, "blocks": main(sys.argv[1:])}))
+    except Refused as problem:
+        print(json.dumps({"ok": False, "error": str(problem)}))
+        sys.exit(1)

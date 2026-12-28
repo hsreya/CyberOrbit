@@ -16,7 +16,7 @@ import {
 import { DemoNotice } from '../components/DataNotice';
 import { InvestigationPanel } from '../components/InvestigationPanel';
 import { ReputationCheck } from '../components/ReputationCheck';
-import { apiPost } from '../lib/api';
+import { apiGet, apiPost, TOKEN_SAVED_EVENT } from '../lib/api';
 import { AttackChainGraph } from '../components/AttackChainGraph';
 import type {
   AnomalyEvent,
@@ -116,7 +116,7 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
 
   const loadSuricataStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/suricata/status');
+      const res = await apiGet('/api/suricata/status');
       if (res.ok) {
         const data = (await res.json()) as SuricataWatcherStatus;
         setSuricataStatus(data);
@@ -129,9 +129,11 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
   const loadPersistedChains = useCallback(async () => {
     setIsLoadingChains(true);
     try {
-      const res = await fetch('/api/attack-chains');
+      const res = await apiGet('/api/attack-chains');
       const data = await res.json();
-      setPersistenceStatus(data.persistence || null);
+      setPersistenceStatus(
+        data.persistence || (res.ok ? null : { persisted: false, target: 'supabase', error: data.error })
+      );
       if (Array.isArray(data.incidents)) {
         setIncidents(data.incidents);
         if (data.incidents.length > 0) {
@@ -150,8 +152,13 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
   }, []);
 
   useEffect(() => {
-    loadSuricataStatus();
-    loadPersistedChains();
+    const load = () => {
+      loadSuricataStatus();
+      loadPersistedChains();
+    };
+    load();
+    window.addEventListener(TOKEN_SAVED_EVENT, load);
+    return () => window.removeEventListener(TOKEN_SAVED_EVENT, load);
   }, [loadSuricataStatus, loadPersistedChains]);
 
   const handleCorrelateEvents = async (useLocalFallbackIfDbEmpty = true) => {

@@ -77,7 +77,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             activeFlows: live.sensor?.latestStats?.activeFlows ?? null,
             unreviewed: telemetry?.totals.unreviewedAlerts ?? null,
             reviewed: telemetry?.totals.reviewedAlerts ?? null,
-            sensorStatus: live.error ? 'error' : live.sensor?.status ?? null,
+            sensorStatus: live.locked ? 'locked' : live.error ? 'error' : live.sensor?.status ?? null,
             truncated: telemetry?.truncated ?? false,
           }
         }
@@ -95,7 +95,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
         <div className="lg:col-span-1">
           {live ? (
-            <LiveThreatCard anomalies={live.anomalies} />
+            <LiveThreatCard anomalies={live.anomalies} unavailable={live.locked || Boolean(live.error)} />
           ) : (
             <ThreatVectorRadar vector={threatVector} onIsolateVector={onIsolateVector} />
           )}

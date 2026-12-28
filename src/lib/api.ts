@@ -15,10 +15,21 @@ export function requestAccessToken() {
   );
 }
 
+export function hasAccessToken(): boolean {
+  return Boolean(sessionStorage.getItem(TOKEN_KEY));
+}
+
+/** Forgets a token the server refused, so pages that refresh by themselves do not keep sending it. */
+function forgetToken(refused: string | null) {
+  if (refused && sessionStorage.getItem(TOKEN_KEY) === refused) sessionStorage.removeItem(TOKEN_KEY);
+}
+
 /** GET with the access token. Never opens the token dialog, because it runs without a click. */
-export function apiGet(path: string): Promise<Response> {
+export async function apiGet(path: string): Promise<Response> {
   const token = sessionStorage.getItem(TOKEN_KEY);
-  return fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const res = await fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (res.status === 401) forgetToken(token);
+  return res;
 }
 
 /** POST with the analyst's access token. Asks for the token when the server refuses it. */
@@ -32,6 +43,7 @@ export async function apiPost(path: string, body?: unknown): Promise<Response> {
     },
     body: JSON.stringify(body ?? {}),
   });
+  if (res.status === 401) forgetToken(token);
   if (res.status === 401 || res.status === 503) {
     const data = await res.clone().json().catch(() => null);
     if (data?.code === 'UNAUTHORIZED' || data?.code === 'API_TOKEN_NOT_CONFIGURED') {

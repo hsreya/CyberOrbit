@@ -50,8 +50,8 @@ function describe(a: IncidentActivity): string {
     case 'mitre':
       return `${d.decision === 'accepted' ? 'Accepted' : 'Rejected'} ${d.techniqueId} ${d.techniqueName}`;
     case 'response': {
-      const words = { approved: 'Approved', declined: 'Declined', ended: 'Ended', done: 'Done' } as Record<string, string>;
-      return `${words[d.decision ?? ''] ?? 'Response'}: ${d.title}${d.simulated ? ' (simulation)' : ''}`;
+      const words = { approved: 'Approved', declined: 'Declined', ended: 'Ended', done: 'Done', failed: 'Failed' } as Record<string, string>;
+      return `${words[d.decision ?? ''] ?? 'Response'}: ${d.title}${d.simulated ? ' (simulation)' : d.action === 'block_address' ? ' (real block)' : ''}`;
     }
     case 'merged':
       return d.from ? `Incident ${d.from} was merged into this one` : `Merged into ${d.into}`;
@@ -128,7 +128,7 @@ export const InvestigationPanel: React.FC<Props> = ({ incident, onStatusChanged 
     setError(null);
     setNotice(null);
     try {
-      const res = await apiPost(`${url}/${path}`, { ...body, actor: actor.trim() });
+      const res = await apiPost(path.startsWith('/') ? path : `${url}/${path}`, { ...body, actor: actor.trim() });
       const answer = await res.json();
       if (!res.ok) {
         await load(); // someone else may have changed it; load() clears the message, so set it after

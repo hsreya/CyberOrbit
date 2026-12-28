@@ -199,7 +199,7 @@ const tests: Record<string, () => Promise<void>> = {
     assert.equal(telemetry?.truncated, false);
   },
 
-  'write endpoints need the token; reads do not': async () => {
+  'write endpoints need the token': async () => {
     const db = new FakeSupabase();
     db.rows('anomalies').push({ id: 'a1', status: 'UNREVIEWED' });
     setSupabaseClientsForTest(db.client);
@@ -224,7 +224,7 @@ const tests: Record<string, () => Promise<void>> = {
       assert.equal((await post('/api/anomalies/a1/status', token)).status, 200);
       assert.equal(db.rows('anomalies')[0].status, 'CONFIRMED');
       assert.equal((await post('/api/anomalies/nope/status', token)).status, 404);
-      assert.equal((await fetch(`http://127.0.0.1:${port}/api/telemetry/live`)).status, 200);
+      assert.equal((await fetch(`http://127.0.0.1:${port}/api/telemetry/live`)).status, 401);
       delete process.env.CYBERORBIT_API_TOKEN;
       assert.equal((await post('/api/suricata/poll', token)).status, 503, 'fails closed');
     } finally {

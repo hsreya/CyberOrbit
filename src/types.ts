@@ -234,7 +234,7 @@ export interface IncidentActivity {
     type?: 'observation' | 'hypothesis';
     mark?: 'supports' | 'not_relevant' | 'unmarked';
     /** 'accepted' and 'rejected' are for techniques, the others for response actions. */
-    decision?: 'accepted' | 'rejected' | 'approved' | 'declined' | 'ended' | 'done';
+    decision?: 'accepted' | 'rejected' | 'approved' | 'declined' | 'ended' | 'done' | 'failed';
     action?: ResponseAction;
     target?: string;
     title?: string;
@@ -308,9 +308,17 @@ export interface ResponseSuggestion {
   title: string;
   why: string;
   evidenceIds: string[];
-  state: 'suggested' | 'active' | 'expired' | 'ended' | 'declined' | 'done';
-  /** Network actions are only simulated. Manual steps are done by a person. */
+  /**
+   * Only for real blocks: 'failed' was never applied, 'lost' was approved but is not in the firewall now,
+   * and 'unknown' means the firewall could not be read.
+   */
+  state: 'suggested' | 'active' | 'expired' | 'ended' | 'declined' | 'done' | 'failed' | 'lost' | 'unknown';
+  /** False for manual steps, which a person does, and when the last decision was a real block. */
   simulated: boolean;
+  /** An analyst may approve a real block of this address now. */
+  canBlock: boolean;
+  /** Packets the firewall dropped so far. Only while a real block is active. */
+  droppedPackets: number | null;
   refused?: string;
   decision: { actor: string; at: string; note: string; until: string | null } | null;
   /** What it would have stopped in the past seven days. */
@@ -321,11 +329,25 @@ export interface ResponseSuggestion {
   commands: { where: string; run: string; undo: string } | null;
 }
 
+export interface FirewallBlock {
+  address: string;
+  secondsLeft: number;
+  packets: number;
+}
+
+/** Read from the firewall in Ubuntu, not from CyberOrbit's own records. */
+export interface FirewallStatus {
+  ready: boolean;
+  reason: string | null;
+  blocks: FirewallBlock[];
+}
+
 export interface ResponsePlan {
   incidentId: string;
   suggestions: ResponseSuggestion[];
   reason: string | null;
   durationsMinutes: number[];
+  firewall: FirewallStatus;
 }
 
 export type SelfTestDetector = 'suricata' | 'behavior_model' | 'check_in_timing';

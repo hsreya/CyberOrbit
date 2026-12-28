@@ -48,7 +48,7 @@ export const AccessTokenModal: React.FC = () => {
         <p className="text-xs text-[#6c8582] mb-4">
           {notConfigured
             ? request.error
-            : 'Enter the CYBERORBIT_API_TOKEN value from .env.local, then repeat the action. It is kept for this tab only.'}
+            : 'Enter the CYBERORBIT_API_TOKEN value from .env.local. If you were saving something, repeat it afterwards. The token is kept for this tab only.'}
         </p>
         {!notConfigured && (
           <input
