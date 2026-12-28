@@ -155,6 +155,8 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | `/api/attack-chains` | `GET` | Stored incidents with their timeline, graph and MITRE evidence |
 | `/api/incidents/:id/response` | `GET` | Suggested actions and their simulated effect. |
 | `/api/incidents/:id/response` | `POST` | Approve, decline or end an action, or mark a manual step as done |
+| `/api/anomalies/:id/feedback` | `POST` | Marks an alert, or all similar ones, as a real threat or a false alarm, or undoes it |
+| `/api/alert-feedback` | `GET` | How often each kind of alert was right, and the latest answers |
 | `/api/firewall/unblock-all` | `POST` | Emergency stop: removes every real block |
 | `/api/incidents/:id/investigation` | `GET` | Evidence with raw Suricata records, notes and history |
 | `/api/incidents/:id/status` | `POST` | Changes the status and records who did it and why |
@@ -198,6 +200,18 @@ It does not detect quiet attacks such as botnet traffic. Test results and limits
 Infected computers often call their controller at a steady pace. CyberOrbit raises a "Possible beaconing" alert when a
 computer contacts the same outside address 11 times at steady gaps and no name was ever seen for that address.
 It is a timing rule, not AI. Measurements and limits are in [`ml/README.md`](ml/README.md#check-in-detector).
+
+---
+
+## 👍 Alert Feedback
+
+Mark alerts as **Real threat** or **False alarm** in the Alerts Console. Needs `supabase/migrations/006_alert_feedback.sql`.
+
+- After a false alarm, new alerts with the same title from the same address move down the list. One real threat cancels that.
+- Alerts are never hidden or deleted, and their severity does not change. Critical alerts always keep their place.
+- Alerts from the behavior model and the check-in detector are not moved, because one title covers many different causes.
+- Every answer is kept with name, reason and time, and can be undone. It is a simple counting rule, not AI.
+- It does not change incidents. Close those in the investigation panel.
 
 ---
 

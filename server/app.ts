@@ -22,6 +22,7 @@ import {
   anomalyRowToEvent,
   correlateIntoIncidents,
 } from './engines/incidentStore.ts';
+import { getFeedbackOverview, rankByFeedback, saveFeedback } from './engines/alertFeedback.ts';
 import {
   addNote,
   changeStatus,
@@ -425,7 +426,7 @@ Provide a structured analysis including:
       });
     }
 
-    const anomalies = (data || []).map((row) => ({
+    const anomalies = await rankByFeedback((data || []).map((row) => ({
       id: row.id,
       severity: row.severity,
       event: row.event,
@@ -443,7 +444,7 @@ Provide a structured analysis including:
       srcPort: row.src_port || undefined,
       destPort: row.dest_port || undefined,
       proto: row.proto || undefined,
-    }));
+    })));
 
     res.json({
       anomalies,
@@ -522,6 +523,10 @@ Provide a structured analysis including:
     '/incidents/:id/status',
     investigate(async (id, body) => ({ id, ...(await changeStatus(id, body)) }))
   );
+
+  // --- Phase 8: Analyst feedback. It changes the order of alerts, never what is stored about them. ---
+  router.get('/alert-feedback', investigate(() => getFeedbackOverview()));
+  router.post('/anomalies/:id/feedback', investigate(saveFeedback));
 
   // --- Phase 7: Guided response. Real blocks need an analyst's approval and the helper in Ubuntu. ---
   router.get('/incidents/:id/response', investigate((id) => getResponsePlan(id)));

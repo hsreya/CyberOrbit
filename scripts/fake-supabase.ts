@@ -28,6 +28,7 @@ export class FakeSupabase {
   private rpc(name: string, p: Row) {
     const injected = this.failure?.(name, 'rpc', [p]);
     if (injected) return { data: null, error: injected };
+    if (name === 'save_alert_feedback') return this.saveFeedback(p);
     const incident = this.rows('incidents').find((r) => r.id === p.p_incident_id);
     if (!incident) return { data: { result: 'not_found' }, error: null };
     if (p.p_expected !== null && p.p_expected !== incident.status) {
@@ -37,6 +38,25 @@ export class FakeSupabase {
     incident.status = p.p_status;
     this.add('incident_activity', { incident_id: p.p_incident_id, kind: 'status', actor: p.p_actor, note: p.p_note, details });
     return { data: { result: 'changed', status: p.p_status }, error: null };
+  }
+
+  /** Same behaviour as public.save_alert_feedback in migration 006. */
+  private saveFeedback(p: Row) {
+    const status = ({ real: 'CONFIRMED', false_alarm: 'DISMISSED', undone: 'UNREVIEWED' } as Row)[p.p_verdict];
+    const alert = this.rows('anomalies').find((r) => r.id === p.p_alert_id);
+    if (!alert) return { data: { result: 'not_found' }, error: null };
+    if (alert.status !== p.p_expected || alert.status === status) return { data: { result: 'conflict', status: alert.status }, error: null };
+    const own = (id: string) => /^(bcn|beh)-/.test(id);
+    const { event, ip, source_type, status: before } = alert;
+    const changed = this.rows('anomalies').filter(
+      (r) => r === alert || (p.p_similar && !own(alert.id) && !own(r.id) && r.event === event && r.ip === ip && r.source_type === source_type && r.status === before)
+    );
+    const created_at = new Date().toISOString();
+    for (const r of changed) {
+      r.status = status;
+      this.add('alert_feedback', { alert_id: r.id, event, ip, verdict: p.p_verdict, similar_to: r === alert ? null : alert.id, actor: p.p_actor, note: p.p_note, created_at });
+    }
+    return { data: { result: 'changed', status, changed: changed.length }, error: null };
   }
 
   add(table: string, row: Row) {

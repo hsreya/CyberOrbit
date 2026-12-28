@@ -10,7 +10,8 @@ export const LiveThreatCard: React.FC<{ anomalies: AnomalyEvent[]; unavailable: 
 }) => {
   const top = anomalies
     .filter((a) => a.status === 'UNREVIEWED')
-    .sort((a, b) => RANK[b.severity] - RANK[a.severity])[0];
+    // Alerts that analysts called false alarms before come last, whatever their severity.
+    .sort((a, b) => Number(a.feedback?.lowered ?? false) - Number(b.feedback?.lowered ?? false) || RANK[b.severity] - RANK[a.severity])[0];
 
   return (
     <div className="bg-[#334d4a] text-white rounded-[32px] p-6 shadow-xl flex flex-col gap-4 border border-white/10 h-full">

@@ -451,6 +451,11 @@ export default function App() {
 
         {activeTab === 'alerts' && (
           <AlertsConsoleView
+            isDemo={isDemo}
+            onFeedbackSaved={(message) => {
+              triggerToast(message);
+              void live.refresh();
+            }}
             anomalies={filteredAnomalies}
             onReviewAnomaly={handleReviewAnomaly}
             onAnalyzePayload={handleAnalyzePayload}

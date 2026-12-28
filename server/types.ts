@@ -271,6 +271,28 @@ export interface FirewallStatus {
   blocks: FirewallBlock[];
 }
 
+/** What analysts said before about the same kind of alert from the same address. */
+export interface AlertFeedbackInfo {
+  falseAlarms: number;
+  real: number;
+  /** Moved down the list. Never hidden. */
+  lowered: boolean;
+}
+
+export interface AlertScore {
+  event: string;
+  falseAlarms: number;
+  real: number;
+}
+
+export interface AlertFeedbackOverview {
+  /** False until migration 006 was run. */
+  available: boolean;
+  error: string | null;
+  scores: AlertScore[];
+  recent: Array<{ event: string; verdict: 'real' | 'false_alarm' | 'undone'; actor: string; note: string; at: string; alerts: number }>;
+}
+
 export interface ResponsePlan {
   incidentId: string;
   suggestions: ResponseSuggestion[];
