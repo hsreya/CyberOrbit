@@ -37,6 +37,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const titles: Record<NavigationTab, { breadcrumb: string; main: string }> = {
     overview: { breadcrumb: 'SOC COMMAND / PRODUCTION', main: 'Security Dashboard' },
     traffic: { breadcrumb: 'SOC COMMAND / NETWORK', main: 'Live Traffic Monitor' },
+    map: { breadcrumb: 'SOC COMMAND / NETWORK', main: 'Network Map' },
     threats: { breadcrumb: 'SOC COMMAND / INTEL', main: 'Threat Intelligence Vault' },
     alerts: { breadcrumb: 'SOC COMMAND / TRIAGE', main: 'Alerts & Incidents Console' },
     rules: { breadcrumb: 'OPERATIONS / FIREWALL', main: 'WAF & Rules Engine' },
