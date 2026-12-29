@@ -3,6 +3,7 @@ import { NavigationTab, Operator } from '../types';
 import {
   LayoutDashboard,
   Activity,
+  Network,
   ShieldAlert,
   Bell,
   SlidersHorizontal,
@@ -29,6 +30,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const mainMenuNav = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'traffic', label: 'Live Traffic', icon: Activity },
+    { id: 'map', label: 'Network Map', icon: Network },
     { id: 'threats', label: 'Threat Intel', icon: ShieldAlert },
     { id: 'alerts', label: 'Alerts Console', icon: Bell },
   ] as const;
@@ -41,7 +43,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ] as const;
 
   return (
-    <aside className="bg-[#334d4a] p-8 text-white min-h-screen flex flex-col justify-between w-[260px] shrink-0 sticky top-0 h-screen select-none border-r border-[#d4deda]/10">
+    <aside className="bg-[#334d4a] p-8 text-white min-h-screen flex flex-col justify-between w-[260px] shrink-0 sticky top-0 h-screen overflow-y-auto select-none border-r border-[#d4deda]/10">
       <div>
         {/* Brand Header */}
         <div className="flex items-center gap-3 pb-9 font-display font-extrabold text-2xl tracking-tight text-white">

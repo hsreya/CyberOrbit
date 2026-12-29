@@ -293,6 +293,66 @@ export interface AlertFeedbackOverview {
   recent: Array<{ event: string; verdict: 'real' | 'false_alarm' | 'undone'; actor: string; note: string; at: string; alerts: number }>;
 }
 
+interface MapNumbers {
+  connections: number;
+  bytes: number;
+  /** Not reviewed yet, or confirmed as real. */
+  openAlerts: number;
+  /** Marked as a false alarm, or mitigated. */
+  closedAlerts: number;
+}
+
+export interface MapDevice extends MapNumbers {
+  address: string;
+  /** Known only for this computer and its WSL. */
+  label: string | null;
+}
+
+export interface MapServer extends MapNumbers {
+  address: string;
+  names: string[];
+  ports: number[];
+  /** Connections that the outside server started, as far as Suricata saw. */
+  incoming: number;
+}
+
+export interface MapGroup extends MapNumbers {
+  id: string;
+  label: string;
+  servers: MapServer[];
+}
+
+export interface MapLink extends MapNumbers {
+  /** The address of one of our devices. */
+  from: string;
+  /** The address of another device, or the id of a group. */
+  to: string;
+}
+
+export interface MapAlert {
+  id: string;
+  event: string;
+  severity: string;
+  status: string;
+  from: string;
+  to: string;
+  at: string;
+}
+
+export interface NetworkMap {
+  hours: number;
+  from: string;
+  to: string;
+  /** True when there were more records than were read. */
+  truncated: boolean;
+  devices: MapDevice[];
+  groups: MapGroup[];
+  links: MapLink[];
+  alerts: MapAlert[];
+  /** Messages to everyone nearby, by sender. */
+  announcements: Array<{ address: string; label: string | null; connections: number }>;
+}
+
 /** A time in which the sensor saw nothing. */
 export interface SensorGap {
   from: string;

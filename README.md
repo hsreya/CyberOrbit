@@ -152,6 +152,7 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | Route | Method | Description |
 | :--- | :--- | :--- |
 | `/api/telemetry/live` | `GET` | Last hour of stored Suricata traffic, alert counts and sensor health |
+| `/api/network-map` | `GET` | Who talked to whom in the last hour, day or 7 days (`?hours=1`, `24` or `168`) |
 | `/api/sensor/history` | `GET` | When the sensor was watching, when it was not, and why |
 | `/api/attack-chains` | `GET` | Stored incidents with their timeline, graph and MITRE evidence |
 | `/api/incidents/:id/response` | `GET` | Suggested actions and their simulated effect. |
@@ -203,6 +204,15 @@ computer contacts the same outside address 11 times at steady gaps and no name w
 It is a timing rule, not AI. Measurements and limits are in [`ml/README.md`](ml/README.md#check-in-detector).
 
 ---
+
+## 🗺️ Network Map
+
+Shows which computers talk to each other, from stored Suricata records. It needs no migration and never shows simulated traffic.
+
+- Outside servers are grouped by evidence: the host name seen in TLS or HTTP traffic, or the clock port (123). A name in traffic is a claim by the sender, not proof.
+- Red means that alerts are not reviewed yet or were confirmed as real.
+- Only this computer and its WSL get a name, taken from the network settings. Other devices show their address.
+- Multicast and broadcast messages are counted separately, because they are not connections between two computers.
 
 ## 🕒 Sensor History
 

@@ -22,6 +22,7 @@ import {
   anomalyRowToEvent,
   correlateIntoIncidents,
 } from './engines/incidentStore.ts';
+import { getNetworkMap } from './engines/networkMap.ts';
 import { getSensorHistory } from './engines/sensorUptime.ts';
 import { getFeedbackOverview, rankByFeedback, saveFeedback } from './engines/alertFeedback.ts';
 import {
@@ -356,6 +357,15 @@ Provide a structured analysis including:
 
   router.get('/sensor/history', async (req, res) => {
     res.json(await getSensorHistory(req.query.since));
+  });
+
+  router.get('/network-map', async (req, res) => {
+    try {
+      res.json(await getNetworkMap(req.query.hours));
+    } catch (err) {
+      console.error('Error in /api/network-map:', err);
+      res.status(503).json({ error: 'The stored connections could not be read from the database.' });
+    }
   });
 
   router.get('/flows', async (req, res) => {

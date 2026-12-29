@@ -29,6 +29,7 @@ import {
 
 import { OverviewView } from './views/OverviewView';
 import { LiveTrafficView } from './views/LiveTrafficView';
+import { NetworkMapView } from './views/NetworkMapView';
 import { ThreatIntelView } from './views/ThreatIntelView';
 import { AlertsConsoleView } from './views/AlertsConsoleView';
 import { RulesEngineView } from './views/RulesEngineView';
@@ -110,6 +111,7 @@ export default function App() {
     const labels: Record<NavigationTab, string> = {
       overview: 'Overview',
       traffic: 'Live Traffic',
+      map: 'Network Map',
       threats: 'Threat Intel',
       alerts: 'Alerts Console',
       rules: 'Rules Engine',
@@ -416,7 +418,7 @@ export default function App() {
 
         {['rules', 'reports'].includes(activeTab) ? (
           <DemoNotice>This section still shows sample values. Do not use them for real decisions.</DemoNotice>
-        ) : isDemo && activeTab !== 'threats' ? (
+        ) : isDemo && !['threats', 'map'].includes(activeTab) ? (
           <DemoNotice>These values are simulated. Switch to live data in the header.</DemoNotice>
         ) : (
           <SensorNotice live={live} />
@@ -446,6 +448,8 @@ export default function App() {
 
         {activeTab === 'traffic' &&
           (isDemo ? <LiveTrafficView /> : <LiveFlowsPanel sensor={live.sensor} />)}
+
+        {activeTab === 'map' && <NetworkMapView isDemo={isDemo} />}
 
         {activeTab === 'threats' && <ThreatIntelView />}
 
