@@ -16,6 +16,7 @@ const ORIGINS: Record<string, string> = {
   suricata_eve: 'Suricata alert',
   behavior_model: 'Behavior model',
   check_in_timing: 'Check-in timing',
+  honeypot: 'Honeypot',
   simulated: 'Simulated',
   manual: 'Entered by hand',
 };

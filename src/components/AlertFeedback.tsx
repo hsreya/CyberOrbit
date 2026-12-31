@@ -19,7 +19,7 @@ export const STATUS_LABEL: Record<AnomalyEvent['status'], string> = {
 };
 
 const times = (n: number) => (n === 1 ? 'once' : `${n} times`);
-const isOwnDetector = (id: string) => /^(bcn|beh)-/.test(id);
+const isOwnDetector = (id: string) => /^(bcn|beh|hny)-/.test(id);
 
 export const FeedbackButtons: React.FC<{ alert: AnomalyEvent; onChoose: (verdict: Verdict) => void }> = ({ alert, onChoose }) => (
   <div className="flex flex-col items-start gap-1.5 mt-2">
@@ -97,7 +97,7 @@ export const FeedbackForm: React.FC<FormProps> = ({ alert, verdict, onClose, onS
       {verdict === 'false_alarm' && (
         <p className="m-0 text-[#5a716e]">
           {isOwnDetector(alert.id)
-            ? 'This detector uses one title for many causes, so other alerts keep their place.'
+            ? 'Other alerts of this kind keep their place, because each one can have a different cause.'
             : 'Similar alerts from the same address will move down the list. They stay visible.'}
         </p>
       )}

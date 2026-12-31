@@ -141,6 +141,7 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | `npm run build` | Compiles client assets (`vite build`) and bundles server (`esbuild`) into `dist/` |
 | `npm start` | Runs the compiled production server from `dist/server.cjs` |
 | `npm run test:firewall` | Proves real blocking on a private test network inside Ubuntu; your real firewall is not touched |
+| `npm run test:honeypot` | Starts the real decoys in Ubuntu and attacks them from inside Ubuntu, out of Suricata's sight; alerts stay in memory |
 | `npm run test:db` | Checks, read-only, that the server can read its Supabase tables |
 | `npm test` | Runs the tests against an in-memory database; never touches Supabase |
 | `npm run lint` | Runs `tsc --noEmit` to validate all TypeScript types |
@@ -154,6 +155,8 @@ Open your browser at `http://localhost:3000` to interact with the command center
 | `/api/telemetry/live` | `GET` | Last hour of stored Suricata traffic, alert counts and sensor health |
 | `/api/network-map` | `GET` | Who talked to whom in the last hour, day or 7 days (`?hours=1`, `24` or `168`) |
 | `/api/sensor/history` | `GET` | When the sensor was watching, when it was not, and why |
+| `/api/honeypot` | `GET` | Whether the honeypot is on, where, and what it saw |
+| `/api/honeypot/start`, `/api/honeypot/stop` | `POST` | Opens or closes the decoys in Ubuntu |
 | `/api/attack-chains` | `GET` | Stored incidents with their timeline, graph and MITRE evidence |
 | `/api/incidents/:id/response` | `GET` | Suggested actions and their simulated effect. |
 | `/api/incidents/:id/response` | `POST` | Approve, decline or end an action, or mark a manual step as done |
@@ -229,9 +232,27 @@ Mark alerts as **Real threat** or **False alarm** in the Alerts Console. Needs `
 
 - After a false alarm, new alerts with the same title from the same address move down the list. One real threat cancels that.
 - Alerts are never hidden or deleted, and their severity does not change. Critical alerts always keep their place.
-- Alerts from the behavior model and the check-in detector are not moved, because one title covers many different causes.
+- Alerts from the behavior model, the check-in detector and the honeypot are not moved, because each can have a different cause.
 - Every answer is kept with name, reason and time, and can be undone. It is a simple counting rule, not AI.
 - It does not change incidents. Close those in the investigation panel.
+
+---
+
+## 🍯 Honeypot
+
+Two fake services in Ubuntu (WSL) that nobody has a reason to use: a remote login (Telnet, port 2323) and a web admin page
+(port 8080). Start and stop them on the **Honeypot** page. Needs `supabase/migrations/008_honeypot.sql`.
+
+- **Alerts.** A visit is Medium, a login attempt High. Five logins from one address within 10 minutes count as brute force
+  (T1110). An alert is suspicious, not proof of an attack.
+- **Isolated.** The decoys run in a `bwrap` sandbox without your files, settings, keys or administrator rights. They check
+  this themselves and refuse to open otherwise.
+- **Nothing typed is kept.** Every login fails, and names and passwords are thrown away.
+- **Private.** They listen only on Ubuntu's private address, and only when WSL uses its `nat` network mode. So normally only
+  this computer can reach them, and they do not catch attackers from the internet.
+- **Limited.** 50 open visits, 60 seconds each, one alert of a kind per address and 10 minutes, 30 alerts per 10 minutes.
+- These limits do not cover Suricata, which also watches the decoys and can add its own alerts for the same visit.
+- It never blocks anybody, and it is off after every restart of the server.
 
 ---
 

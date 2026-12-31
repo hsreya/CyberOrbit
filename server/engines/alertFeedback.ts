@@ -1,4 +1,4 @@
-import type { AlertFeedbackInfo, AlertFeedbackOverview, AlertScore } from '../types.ts';
+import { LIVE_SOURCES, type AlertFeedbackInfo, type AlertFeedbackOverview, type AlertScore } from '../types.ts';
 import { database, failure, InvestigationError, text } from './investigation.ts';
 
 /**
@@ -6,27 +6,46 @@ import { database, failure, InvestigationError, text } from './investigation.ts'
  * are real. Feedback only changes the order of the list. No alert is ever hidden, changed in severity or deleted.
  */
 const MIGRATION = 'supabase/migrations/006_alert_feedback.sql';
-const NEWEST = 1000;
+const PAGE_SIZE = 1000; // Supabase returns at most this many rows at once
+const MAX_PAGES = 20;
 const VERDICTS = ['real', 'false_alarm', 'undone'];
 const STATUSES = ['UNREVIEWED', 'CONFIRMED', 'MITIGATED', 'DISMISSED'];
 
 type Row = Record<string, any>;
 type Tally = { falseAlarms: number; real: number };
 
-/** These detectors use one title for many different causes, so one false alarm says nothing about the next alert. */
-const isOwnDetector = (id: string) => /^(bcn|beh)-/.test(id);
+/**
+ * One false alarm says nothing about the next alert of these: the detectors use one title for many causes,
+ * and nobody ever has a reason to touch the honeypot.
+ */
+const isOwnDetector = (id: string) => /^(bcn|beh|hny)-/.test(id);
 const groupOf = (event: string, ip: string) => JSON.stringify([event, ip]);
 
+/** Reads page by page, so one large group marked together cannot push older answers out. */
+async function allPages(read: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: any }>) {
+  const rows: Row[] = [];
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const { data, error } = await read(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
+    if (error) return { rows, error };
+    rows.push(...(data || []));
+    if ((data || []).length < PAGE_SIZE) break;
+  }
+  return { rows, error: null };
+}
+
 async function reviewedAlerts(): Promise<Row[]> {
-  const { data, error } = await database()
-    .from('anomalies')
-    .select('id,event,ip,status')
-    .eq('source_type', 'suricata_eve')
-    .in('status', ['CONFIRMED', 'MITIGATED', 'DISMISSED'])
-    .order('observed_at', { ascending: false })
-    .limit(NEWEST);
+  const { rows, error } = await allPages((from, to) =>
+    database()
+      .from('anomalies')
+      .select('id,event,ip,status')
+      .in('source_type', LIVE_SOURCES)
+      .in('status', ['CONFIRMED', 'MITIGATED', 'DISMISSED'])
+      .order('observed_at', { ascending: false })
+      .order('id')
+      .range(from, to)
+  );
   if (error) throw failure(error, 'Failed to load reviewed alerts');
-  return data || [];
+  return rows;
 }
 
 function tally(rows: Row[], keyOf: (r: Row) => string): Map<string, Tally> {
@@ -75,7 +94,7 @@ export async function saveFeedback(alertId: string, body: Record<string, unknown
     p_alert_id: alertId,
     p_verdict: verdict,
     p_expected: body.expected,
-    p_similar: body.similar === true,
+    p_similar: body.similar === true && !isOwnDetector(alertId),
     p_actor: actor,
     p_note: note,
   });
@@ -94,16 +113,19 @@ export async function saveFeedback(alertId: string, body: Record<string, unknown
 export async function getFeedbackOverview(): Promise<AlertFeedbackOverview> {
   const [reviewed, recent] = await Promise.all([
     reviewedAlerts(),
-    database()
-      .from('alert_feedback')
-      .select('alert_id,event,verdict,similar_to,actor,note,created_at')
-      .order('created_at', { ascending: false })
-      .limit(NEWEST),
+    allPages((from, to) =>
+      database()
+        .from('alert_feedback')
+        .select('alert_id,event,verdict,similar_to,actor,note,created_at')
+        .order('created_at', { ascending: false })
+        .order('id')
+        .range(from, to)
+    ),
   ]);
   const scores: AlertScore[] = [...tally(reviewed, (r) => r.event)]
     .map(([event, t]) => ({ event, ...t }))
     .sort((a, b) => b.falseAlarms + b.real - (a.falseAlarms + a.real));
-  const rows = (recent.data || []) as Row[];
+  const rows = recent.rows;
   const together = new Map<string, number>();
   const batch = (id: string, r: Row) => `${id}|${r.created_at}`;
   for (const r of rows) if (r.similar_to) together.set(batch(r.similar_to, r), (together.get(batch(r.similar_to, r)) ?? 0) + 1);

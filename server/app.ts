@@ -33,6 +33,7 @@ import {
   InvestigationError,
   markEvidence,
 } from './engines/investigation.ts';
+import { getHoneypotStatus, startHoneypot, stopHoneypot } from './engines/honeypot.ts';
 import { parseIndicator } from './engines/indicator.ts';
 import { decideResponse, getResponsePlan, unblockAll } from './engines/response.ts';
 import { getSelfTestStatus, startSelfTest } from './engines/selfTest.ts';
@@ -44,7 +45,7 @@ import {
 } from './engines/threatIntel.ts';
 import { limitRequests, RateLimiter } from './rateLimit.ts';
 import { requireToken } from './security.ts';
-import type { CorrelatableEvent } from './types.ts';
+import { LIVE_SOURCES, type CorrelatableEvent } from './types.ts';
 
 function getGeminiClient(): GoogleGenAI | null {
   loadServerEnv();
@@ -428,11 +429,21 @@ Provide a structured analysis including:
     }
     const limit = Math.min(200, Math.max(1, Number(req.query.limit || 100)));
     const source = req.query.source;
-    let query = readClient.from('anomalies').select('*');
-    if (source === 'suricata_eve' || source === 'simulated' || source === 'manual') {
-      query = query.eq('source_type', source);
-    }
-    const { data, error } = await query.order('observed_at', { ascending: false }).limit(limit);
+    const newest = (onlyUnreviewed: boolean) => {
+      let query = readClient.from('anomalies').select('*');
+      if (source === 'live') {
+        query = query.in('source_type', LIVE_SOURCES);
+      } else if (source === 'suricata_eve' || source === 'simulated' || source === 'manual') {
+        query = query.eq('source_type', source);
+      }
+      if (onlyUnreviewed) query = query.eq('status', 'UNREVIEWED');
+      return query.order('observed_at', { ascending: false }).limit(limit);
+    };
+    // The live list also gets its newest unreviewed alerts, so many reviewed ones cannot push those out.
+    const [all, open] = await Promise.all([newest(false), source === 'live' ? newest(true) : null]);
+    const error = all.error || open?.error;
+    const data = [...new Map([...(all.data || []), ...(open?.data || [])].map((row) => [row.id, row])).values()]
+      .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at));
 
     if (error) {
       return res.status(503).json({
@@ -441,7 +452,7 @@ Provide a structured analysis including:
       });
     }
 
-    const anomalies = await rankByFeedback((data || []).map((row) => ({
+    const anomalies = await rankByFeedback(data.map((row) => ({
       id: row.id,
       severity: row.severity,
       event: row.event,
@@ -554,6 +565,19 @@ Provide a structured analysis including:
   router.post('/self-test/run', async (_req, res) => {
     const { started, reason } = startSelfTest();
     res.status(started ? 202 : 409).json(started ? await getSelfTestStatus() : { error: reason });
+  });
+
+  // --- Phase 8: Honeypot. Off until an analyst starts it. ---
+  router.get('/honeypot', (_req, res) => {
+    res.json(getHoneypotStatus());
+  });
+  router.post('/honeypot/start', async (_req, res) => {
+    const { started, reason } = await startHoneypot();
+    res.status(started ? 200 : 409).json(started ? getHoneypotStatus() : { error: reason });
+  });
+  router.post('/honeypot/stop', async (_req, res) => {
+    const { stopped, reason } = await stopHoneypot();
+    res.status(stopped ? 200 : 409).json(stopped ? getHoneypotStatus() : { error: reason });
   });
 
   router.post('/attack-chains/correlate', async (req, res) => {

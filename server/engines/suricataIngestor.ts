@@ -667,6 +667,30 @@ async function insertNewRows(
   };
 }
 
+/** An alert as the `anomalies` table stores it. */
+export function alertRow(a: CorrelatableEvent, suricataEventId: string | null): Record<string, unknown> {
+  return {
+    id: a.id,
+    severity: a.severity,
+    event: a.event,
+    ip: a.ip,
+    asset: a.asset,
+    timestamp: a.timestamp,
+    status: a.status,
+    confidence: a.confidence ?? 0,
+    payload_snippet: a.payloadSnippet,
+    geo_origin: a.geoOrigin,
+    cve_id: a.cveId ?? null,
+    attack_vector: a.attackVector ?? null,
+    source_type: a.sourceType,
+    src_port: a.srcPort ?? null,
+    dest_port: a.destPort ?? null,
+    proto: a.proto ?? null,
+    suricata_event_id: suricataEventId,
+    observed_at: a.observedAtIso,
+  };
+}
+
 /** Parses and stores EVE records. Does not touch collector state, so HTTP uploads cannot skew sensor health. */
 export async function ingestSuricataEvePayload(
   input: { eveJsonLines?: string; events?: unknown[] },
@@ -713,26 +737,7 @@ export async function ingestSuricataEvePayload(
 
   const anomalyWrite = await insertNewRows(
     'anomalies',
-    anomalies.map((a) => ({
-      id: a.id,
-      severity: a.severity,
-      event: a.event,
-      ip: a.ip,
-      asset: a.asset,
-      timestamp: a.timestamp,
-      status: a.status,
-      confidence: a.confidence ?? 0,
-      payload_snippet: a.payloadSnippet,
-      geo_origin: a.geoOrigin,
-      cve_id: a.cveId ?? null,
-      attack_vector: a.attackVector ?? null,
-      source_type: a.sourceType,
-      src_port: a.srcPort ?? null,
-      dest_port: a.destPort ?? null,
-      proto: a.proto ?? null,
-      suricata_event_id: suricataAlertIds.has(a.id) ? a.id : null,
-      observed_at: a.observedAtIso,
-    })),
+    anomalies.map((a) => alertRow(a, suricataAlertIds.has(a.id) ? a.id : null)),
     'id'
   );
 

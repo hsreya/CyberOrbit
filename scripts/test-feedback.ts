@@ -81,6 +81,20 @@ const tests: Record<string, () => Promise<void>> = {
     assert.equal(db.rows('alert_feedback').length, 6, 'the history keeps both steps');
   },
 
+  'a large group marked together does not push out older feedback or open alerts': async () => {
+    const flood = Array.from({ length: 1200 }, (_, i) => alert(`f${i}`, 'flood', '172.22.0.1'));
+    minute = 0;
+    const db = setup(alert('old', APT, PC, { status: 'DISMISSED' }), alert('open', APT), alert('root', ROOT), ...flood);
+    db.rows('alert_feedback').push({ id: '0', alert_id: 'old', event: APT, ip: PC, verdict: 'false_alarm', similar_to: null, actor: 'A', note: 'n', created_at: '2020-01-01T00:00:00.000Z' });
+    assert.equal((await mark('f0', { verdict: 'false_alarm', similar: true })).body.changed, 1200);
+    const now = (await get('/anomalies?source=live')).anomalies as any[];
+    assert.deepEqual([now.length, now[0].id], [102, 'root'], '100 newest and both open ones, each once');
+    assert.deepEqual(now.find((a) => a.id === 'open').feedback, { falseAlarms: 1, real: 0, lowered: true });
+    const { scores, recent } = await get('/alert-feedback');
+    assert.deepEqual(scores.map((s: any) => s.falseAlarms), [1200, 1]);
+    assert.deepEqual(recent.map((r: any) => r.alerts), [1200, 1]);
+  },
+
   'incomplete, outdated and unauthorised answers are refused': async () => {
     const db = setup(alert('a1'));
     const bad: Array<[number, string, object]> = [
