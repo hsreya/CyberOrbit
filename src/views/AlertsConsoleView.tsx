@@ -237,7 +237,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                         {item.attackVector || 'Not specified'}
                       </small>
                       {!isDemo && <FeedbackNote alert={item} />}
-                      {/^(beh|bcn)-/.test(item.id) && (
+                      {/^(beh|bcn|hny)-/.test(item.id) && (
                         <small className="text-[#253835] text-[11px] block max-w-sm mt-1">
                           {item.payloadSnippet}
                         </small>

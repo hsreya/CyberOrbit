@@ -1,5 +1,5 @@
 import { formatSupabaseError, getSupabaseClients, missingWriteClientStatus } from '../db/supabaseAdmin.ts';
-import type { PersistenceStatus } from '../types.ts';
+import { LIVE_SOURCES, type PersistenceStatus } from '../types.ts';
 
 const WINDOW_MINUTES = 60;
 const BUCKET_MINUTES = 5;
@@ -47,7 +47,7 @@ export async function getLiveTelemetry(
     readClient
       .from('anomalies')
       .select('id', { count: 'exact' })
-      .eq('source_type', 'suricata_eve')
+      .in('source_type', LIVE_SOURCES)
       .in('status', statuses)
       .limit(1);
 
@@ -55,7 +55,7 @@ export async function getLiveTelemetry(
     readClient
       .from('anomalies')
       .select('observed_at')
-      .eq('source_type', 'suricata_eve')
+      .in('source_type', LIVE_SOURCES)
       .gte('observed_at', since)
       .order('observed_at', { ascending: false })
       .limit(PAGE_SIZE),

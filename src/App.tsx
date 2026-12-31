@@ -34,6 +34,7 @@ import { ThreatIntelView } from './views/ThreatIntelView';
 import { AlertsConsoleView } from './views/AlertsConsoleView';
 import { RulesEngineView } from './views/RulesEngineView';
 import { AttackReplayView } from './views/AttackReplayView';
+import { HoneypotView } from './views/HoneypotView';
 import { DetectionTestView } from './views/DetectionTestView';
 import { ReportsView } from './views/ReportsView';
 
@@ -116,6 +117,7 @@ export default function App() {
       alerts: 'Alerts Console',
       rules: 'Rules Engine',
       replay: 'Attack Replay',
+      honeypot: 'Honeypot',
       coverage: 'Detection Test',
       reports: 'Reports',
     };
@@ -481,6 +483,8 @@ export default function App() {
             onAnomaliesUpdated={live.refresh}
           />
         )}
+
+        {activeTab === 'honeypot' && <HoneypotView />}
 
         {activeTab === 'coverage' && <DetectionTestView />}
 

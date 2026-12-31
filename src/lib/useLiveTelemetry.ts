@@ -35,7 +35,7 @@ export function useLiveTelemetry(enabled: boolean) {
     try {
       const [liveRes, alertRes] = await Promise.all([
         apiGet('/api/telemetry/live'),
-        apiGet('/api/anomalies?source=suricata_eve'),
+        apiGet('/api/anomalies?source=live'),
       ]);
       const [live, alerts] = await Promise.all([liveRes.json(), alertRes.json()]);
       if (request !== latestRequest.current) return;

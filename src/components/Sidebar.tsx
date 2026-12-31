@@ -6,6 +6,7 @@ import {
   Network,
   ShieldAlert,
   Bell,
+  Bug,
   SlidersHorizontal,
   RotateCcw,
   Radar,
@@ -38,6 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const opsNav = [
     { id: 'rules', label: 'Rules Engine', icon: SlidersHorizontal },
     { id: 'replay', label: 'Attack Replay', icon: RotateCcw },
+    { id: 'honeypot', label: 'Honeypot', icon: Bug },
     { id: 'coverage', label: 'Detection Test', icon: Radar },
     { id: 'reports', label: 'Reports', icon: FileText },
   ] as const;

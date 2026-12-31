@@ -6,6 +6,7 @@ export type NavigationTab =
   | 'alerts'
   | 'rules'
   | 'replay'
+  | 'honeypot'
   | 'coverage'
   | 'reports';
 
@@ -25,7 +26,7 @@ export interface AnomalyEvent {
   cveId?: string;
   attackVector?: string;
   observedAtIso?: string;
-  sourceType?: 'suricata_eve' | 'simulated' | 'manual';
+  sourceType?: 'suricata_eve' | 'simulated' | 'manual' | 'honeypot';
   feedback?: AlertFeedbackInfo;
 }
 
@@ -513,6 +514,26 @@ export interface SelfTestStatus {
   coverage: CoverageItem[];
   /** Examples of techniques that leave no trace in network traffic. */
   outOfSight: Array<{ techniqueId: string; techniqueName: string; tactic: string }>;
+}
+
+export interface HoneypotStatus {
+  available: boolean;
+  reason: string | null;
+  state: 'off' | 'starting' | 'on' | 'stopping';
+  startedAt: string | null;
+  /** Where the decoys can be reached. null while they are off. */
+  address: string | null;
+  decoys: Array<{ id: string; name: string; port: number }>;
+  /** Connections since the last start. Repeated ones do not raise a new alert. */
+  visits: number;
+  alertsSaved: number;
+  /** Not saved yet. They are tried again until it works or the server stops. */
+  alertsWaiting: number;
+  /** Left out because too many different visitors came at once. */
+  alertsSkipped: number;
+  lastFinding: { at: string; address: string; event: string } | null;
+  error: string | null;
+  saveError: string | null;
 }
 
 export type IndicatorType = 'ip' | 'domain';

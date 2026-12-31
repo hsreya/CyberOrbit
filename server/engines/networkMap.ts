@@ -1,7 +1,7 @@
 import net from 'node:net';
 import os from 'node:os';
 import { getSupabaseClients } from '../db/supabaseAdmin.ts';
-import type { MapAlert, MapDevice, MapGroup, MapLink, MapServer, NetworkMap } from '../types.ts';
+import { LIVE_SOURCES, type MapAlert, type MapDevice, type MapGroup, type MapLink, type MapServer, type NetworkMap } from '../types.ts';
 import { isPrivateIp, isPublicIp } from './mitre.ts';
 
 /** Who talked to whom, built from stored Suricata records only. Reads, never writes. */
@@ -110,7 +110,7 @@ export async function getNetworkMap(hoursInput: unknown): Promise<NetworkMap> {
     readAll((a, b) =>
       readClient.from('anomalies')
         .select('id,event,ip,asset,severity,status,observed_at')
-        .eq('source_type', 'suricata_eve').gte('observed_at', since)
+        .in('source_type', LIVE_SOURCES).gte('observed_at', since)
         .order('observed_at', { ascending: false }).range(a, b), 5),
   ]);
 
